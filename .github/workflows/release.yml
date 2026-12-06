@@ -1,0 +1,98 @@
+name: Build & Publish Portable Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v2.0.0)"
+        required: true
+        default: "v2.0.0"
+  push:
+    tags:
+      - "v*"
+
+jobs:
+  build-and-release:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout private source
+        uses: actions/checkout@v4
+
+      - name: Setup MSVC x64 toolchain
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Inject Supabase secrets into src/supabase_secrets.h
+        shell: pwsh
+        env:
+          SB_URL: ${{ secrets.SUPABASE_URL }}
+          SB_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:SB_URL) -or [string]::IsNullOrWhiteSpace($env:SB_KEY)) {
+            Write-Error "SUPABASE_URL and SUPABASE_ANON_KEY secrets must be set in GitHub repo Settings -> Secrets and variables -> Actions."
+            exit 1
+          }
+          @"
+          #pragma once
+          #define VINCENZO_SUPABASE_URL      "$($env:SB_URL)"
+          #define VINCENZO_SUPABASE_ANON_KEY "$($env:SB_KEY)"
+          "@ | Set-Content -Path "src\supabase_secrets.h" -Encoding UTF8
+
+      - name: Build binaries
+        shell: cmd
+        run: |
+          if not exist portable mkdir portable
+          if not exist portable\obj mkdir portable\obj
+
+          set "CEF=sdk\cef"
+          set "WRAPPER=thirdparty\libcef_dll_wrapper.lib"
+          set "CFLAGS=/nologo /utf-8 /std:c++20 /O2 /MT /DNDEBUG /DUNICODE /D_UNICODE /DWIN32_LEAN_AND_MEAN /DNOMINMAX /GR- /D_HAS_EXCEPTIONS=0 /wd4244 /wd4267 /wd4838 /I %CEF%"
+          set "LIBS=%WRAPPER% %CEF%\Release\libcef.lib gdiplus.lib shlwapi.lib psapi.lib user32.lib gdi32.lib shell32.lib ole32.lib comctl32.lib ws2_32.lib rpcrt4.lib crypt32.lib wintrust.lib winhttp.lib bcrypt.lib delayimp.lib"
+
+          cl %CFLAGS% src\subproc.cpp /Fe:portable\qshelper.exe /Fo:portable\obj\ /link %LIBS% /DELAYLOAD:libcef.dll /SUBSYSTEM:WINDOWS
+          if errorlevel 1 exit /b 1
+
+          cl %CFLAGS% src\main.cpp /Fe:portable\quicksearch.exe /Fo:portable\obj\ /link %LIBS% /DELAYLOAD:libcef.dll /SUBSYSTEM:WINDOWS /STACK:0x800000
+          if errorlevel 1 exit /b 1
+
+          cl /nologo /O2 /MT /DNDEBUG /DUNICODE /D_UNICODE /DWIN32_LEAN_AND_MEAN /DNOMINMAX /EHsc /LD src\affhook.cpp /Fe:portable\AffHook.dll /Fo:portable\obj\affhook.obj /link user32.lib kernel32.lib ole32.lib
+          if errorlevel 1 exit /b 1
+
+          where csc >nul 2>nul && csc /nologo /target:library /optimize /out:portable\AffManaged.dll src\affmanaged.cs
+
+          copy /y %CEF%\Release\libcef.dll portable\ >nul
+          copy /y %CEF%\Release\chrome_elf.dll portable\ >nul
+          copy /y %CEF%\Release\v8_context_snapshot.bin portable\ >nul
+          copy /y %CEF%\Resources\icudtl.dat portable\ >nul
+          copy /y %CEF%\Resources\chrome_100_percent.pak portable\ >nul
+          copy /y %CEF%\Resources\chrome_200_percent.pak portable\ >nul
+          copy /y %CEF%\Resources\resources.pak portable\ >nul
+          xcopy /y /s /i %CEF%\Resources\locales portable\locales >nul
+
+      - name: Package vincenzo-portable.zip
+        shell: pwsh
+        run: |
+          $ProgressPreference = 'SilentlyContinue'
+          New-Item -ItemType Directory -Path portable_dist -Force | Out-Null
+          Copy-Item portable\quicksearch.exe, portable\qshelper.exe, portable\AffHook.dll, portable\libcef.dll, portable\chrome_elf.dll, portable\v8_context_snapshot.bin, portable\icudtl.dat, portable\chrome_100_percent.pak, portable\chrome_200_percent.pak, portable\resources.pak portable_dist\
+          if (Test-Path portable\AffManaged.dll) { Copy-Item portable\AffManaged.dll portable_dist\ }
+          Copy-Item portable\locales portable_dist\locales -Recurse
+          Compress-Archive -Path portable_dist\* -DestinationPath vincenzo-portable.zip -Force
+          Remove-Item portable_dist -Recurse -Force
+
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: vincenzo-portable
+          path: vincenzo-portable.zip
+
+      - name: Publish to public Vincenzo-Releases repo
+        uses: softprops/action-gh-release@v2
+        with:
+          repository: sowmiyan-s/Vincenzo-Releases
+          tag_name: ${{ github.event.inputs.tag || github.ref_name }}
+          name: "Vincenzo ${{ github.event.inputs.tag || github.ref_name }}"
+          files: vincenzo-portable.zip
+          token: ${{ secrets.RELEASES_TOKEN }}

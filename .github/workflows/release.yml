@@ -18,6 +18,8 @@ jobs:
     steps:
       - name: Checkout private source
         uses: actions/checkout@v4
+        with:
+          lfs: true
 
       - name: Setup MSVC x64 toolchain
         uses: ilammy/msvc-dev-cmd@v1

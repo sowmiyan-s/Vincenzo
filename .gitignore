@@ -16,3 +16,7 @@ portable/obj/
 .vs/
 .vscode/
 *.user
+
+# Secrets / local config
+src/supabase_secrets.h
+portable/supabase_config.json

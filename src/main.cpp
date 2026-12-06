@@ -65,6 +65,11 @@
 #include "include/cef_display_handler.h"
 #include "include/cef_load_handler.h"
 #include "include/cef_command_line.h"
+#include "include/cef_cookie.h"
+#include "include/cef_preference.h"
+#include "include/cef_task.h"
+#include "supabase_client.h"
+#include "auth_ui.h"
 
 #pragma comment(lib, "shlwapi.lib")
 #pragma comment(lib, "psapi.lib")
@@ -88,16 +93,16 @@ struct SiteItem {
 };
 
 static std::vector<SiteItem> g_sites = {
-  { L"ChatGPT",    "https://chatgpt.com/",       "https://chatgpt.com/",       RGB(0x10, 0xA3, 0x7F), 0 },
   { L"Gemini",     "https://gemini.google.com/", "https://gemini.google.com/", RGB(0x42, 0x85, 0xF4), 0 },
-  { L"Claude",     "https://claude.ai/",         "https://claude.ai/",         RGB(0xD9, 0x77, 0x57), 0 },
+  { L"Gmail",      "https://mail.google.com/",   "https://mail.google.com/",   RGB(0xEA, 0x43, 0x35), 0 },
+  { L"ChatGPT",    "https://chatgpt.com/",       "https://chatgpt.com/",       RGB(0x10, 0xA3, 0x7F), 0 },
   { L"Perplexity", "https://www.perplexity.ai/", "https://www.perplexity.ai/", RGB(0x20, 0xB4, 0xCC), 0 },
   { L"DeepSeek",   "https://chat.deepseek.com/", "https://chat.deepseek.com/", RGB(0x4D, 0x6B, 0xFE), 0 },
-  { L"Gmail",      "https://mail.google.com/",   "https://mail.google.com/",   RGB(0xEA, 0x43, 0x35), 0 },
+  { L"Claude",     "https://claude.ai/",         "https://claude.ai/",         RGB(0xD9, 0x77, 0x57), 0 },
   { L"Google",     "https://www.google.com/",    "https://www.google.com/",    RGB(0x42, 0x85, 0xF4), 0 },
 };
 
-static int g_activeSite = 0;
+static int g_activeSite = 2; // ChatGPT default
 
 enum HeaderControl {
   CTRL_NONE = 0,
@@ -109,8 +114,59 @@ enum HeaderControl {
   CTRL_TYPING = 6,
   CTRL_SHIFT = 7,
   CTRL_CLOSE = 8,
+  CTRL_ACCOUNT = 9,
+  CTRL_THEME = 10,
   CTRL_TAB_BASE = 100 // CTRL_TAB_BASE + i
 };
+
+struct ThemeColors {
+  COLORREF bgBar;
+  COLORREF bgRail;
+  COLORREF bgSidebar;
+  COLORREF border;
+  COLORREF pillBg;
+  COLORREF pillHover;
+  COLORREF pillActive;
+  COLORREF pillBorder;
+  COLORREF accent;
+  COLORREF textPrimary;
+  COLORREF textMuted;
+  COLORREF textDim;
+};
+
+static bool g_darkTheme = true;
+
+static const ThemeColors& GetTheme() {
+  static const ThemeColors kDark = {
+    RGB(0x0A, 0x0A, 0x0E), // bgBar
+    RGB(0x08, 0x08, 0x0C), // bgRail
+    RGB(0x0A, 0x0A, 0x0E), // bgSidebar
+    RGB(0x28, 0x1A, 0x22), // border
+    RGB(0x14, 0x14, 0x1C), // pillBg
+    RGB(0x20, 0x18, 0x22), // pillHover
+    RGB(0x26, 0x12, 0x1C), // pillActive
+    RGB(0x2C, 0x20, 0x2A), // pillBorder
+    RGB(0xE1, 0x1D, 0x48), // accent (crimson)
+    RGB(0xF8, 0xFA, 0xFC), // textPrimary
+    RGB(0x94, 0xA3, 0xB8), // textMuted
+    RGB(0x47, 0x55, 0x69)  // textDim
+  };
+  static const ThemeColors kLight = {
+    RGB(0xF3, 0xF4, 0xF8), // bgBar
+    RGB(0xEB, 0xED, 0xF3), // bgRail
+    RGB(0xF3, 0xF4, 0xF8), // bgSidebar
+    RGB(0xD4, 0xD8, 0xE2), // border
+    RGB(0xE6, 0xE9, 0xF2), // pillBg
+    RGB(0xDA, 0xDE, 0xEA), // pillHover
+    RGB(0xFC, 0xE7, 0xED), // pillActive
+    RGB(0xC6, 0xCC, 0xDA), // pillBorder
+    RGB(0xE1, 0x1D, 0x48), // accent (crimson)
+    RGB(0x0F, 0x17, 0x2A), // textPrimary
+    RGB(0x47, 0x55, 0x69), // textMuted
+    RGB(0x94, 0xA3, 0xB8)  // textDim
+  };
+  return g_darkTheme ? kDark : kLight;
+}
 
 static HeaderControl g_hoverCtrl = CTRL_NONE;
 static bool g_canGoBack = false;
@@ -128,6 +184,20 @@ static bool g_topmost = true;
 static bool g_startHidden = false;
 
 static const char* kAppName = "QuickSearch";
+
+static sb::Client g_sb;
+static std::atomic<bool> g_syncInProgress{false};
+static std::atomic<bool> g_cloudRestored{false};
+static bool g_accountSwitched = false;
+static std::string g_lastCookieHash;
+static int g_syncedCookieCount = 0;
+static std::string g_syncStatusText = "Not synced";
+static const UINT kSyncDoneMsg = WM_APP + 43;
+static HANDLE g_cleanExitEvent = nullptr;
+
+static void SignalCleanExit() {
+  if (g_cleanExitEvent) SetEvent(g_cleanExitEvent);
+}
 
 // ---------------------------------------------------------------- logging
 static void Log(const char* fmt, ...) {
@@ -216,9 +286,11 @@ static std::string ToUtf8(const wchar_t* s) {
 // ---------------------------------------------------------------- layout
 // Window layout: [ 30px header (drag bar + tabs) ][ page (CEF OSR) | 96px sidebar ].
 static const int kHeader = 30;    // top drag strip height, window px
+static const int kLeftRail = 38;  // left AI tool icon rail width, window px
 static const int kSidebar = 96;   // right screenshot strip width, window px
 
 static int SidebarLeft(int clientW) { return clientW - kSidebar; }
+static int PageWidth(int clientW) { int w = SidebarLeft(clientW) - kLeftRail; return w > 64 ? w : 64; }
 
 // ---------------------------------------------------------------- GDI+ helpers
 static ULONG_PTR g_gdiToken = 0;
@@ -338,10 +410,10 @@ static void ComposeAndPresent() {
   int winW = rc.right - rc.left, winH = rc.bottom - rc.top;
   EnsureComposite(winW, winH);
   if (!g_memDC) return;
-  int pageW = SidebarLeft(winW), pageH = winH - kHeader;
+  int pageW = PageWidth(winW), pageH = winH - kHeader;
   if (pageW > 0 && pageH > 0 && g_pageDC) {
     if (g_pageW != pageW || g_pageH != pageH) AllocPage(pageW, pageH);
-    BitBlt(g_memDC, 0, kHeader, g_pageW, g_pageH, g_pageDC, 0, 0, SRCCOPY);
+    BitBlt(g_memDC, kLeftRail, kHeader, g_pageW, g_pageH, g_pageDC, 0, 0, SRCCOPY);
   }
   DrawChrome(g_memDC, winW, winH);
   // Drag ghost is blended into the composite by CompositeDragGhost (defined
@@ -692,6 +764,265 @@ static void Destroy() {
 // ---------------------------------------------------------------- CEF glue
 static CefRefPtr<CefBrowser> g_browser;
 
+// ---------------------------------------------------------------- Cloud Cookie Sync
+namespace cookiesync {
+
+static std::string Fnv1aHash(const std::string& s) {
+  uint64_t h = 14695981039346656037ULL;
+  for (unsigned char c : s) {
+    h ^= c;
+    h *= 1099511628211ULL;
+  }
+  char buf[32];
+  snprintf(buf, sizeof(buf), "%016llx", (unsigned long long)h);
+  return std::string(buf);
+}
+
+struct CookieRecord {
+  std::string name;
+  std::string value;
+  std::string domain;
+  std::string path;
+  bool secure = false;
+  bool httponly = false;
+  bool hasExpires = false;
+  int64_t expires = 0;
+  int sameSite = 0;
+  int priority = 1;
+};
+
+class RestoreTask : public CefTask {
+ public:
+  RestoreTask(std::vector<CookieRecord> records, bool reloadAfter)
+      : records_(std::move(records)), reloadAfter_(reloadAfter) {}
+
+  void Execute() override {
+    CefRefPtr<CefCookieManager> mgr = CefCookieManager::GetGlobalManager(nullptr);
+    if (!mgr) {
+      Log("[sync] CefCookieManager unavailable");
+      return;
+    }
+    int applied = 0;
+    for (const auto& rec : records_) {
+      if (rec.name.empty() || rec.domain.empty()) continue;
+      CefCookie c = {};
+      CefString(&c.name).FromString(rec.name);
+      CefString(&c.value).FromString(rec.value);
+      // RFC 6265bis: __Host- cookies must be host-only (empty domain) and path "/"
+      if (rec.name.rfind("__Host-", 0) != 0) {
+        CefString(&c.domain).FromString(rec.domain);
+      }
+      CefString(&c.path).FromString(rec.path.empty() ? "/" : rec.path);
+      c.secure = (rec.secure || rec.sameSite == 1 || rec.name.rfind("__Host-", 0) == 0 || rec.name.rfind("__Secure-", 0) == 0) ? 1 : 0;
+      c.httponly = rec.httponly ? 1 : 0;
+      c.has_expires = rec.hasExpires ? 1 : 0;
+      c.expires.val = rec.expires;
+      c.same_site = (cef_cookie_same_site_t)rec.sameSite;
+      c.priority = (cef_cookie_priority_t)rec.priority;
+
+      std::string host = rec.domain;
+      if (!host.empty() && host.front() == '.') host = host.substr(1);
+      std::string p = rec.path.empty() ? "/" : rec.path;
+      if (p.front() != '/') p = "/" + p;
+      std::string url = (c.secure ? "https://" : "http://") + host + p;
+
+      if (mgr->SetCookie(CefString(url), c, nullptr)) {
+        ++applied;
+      }
+    }
+    mgr->FlushStore(nullptr);
+    Log("[sync] restored %d/%d cookies into CEF", applied, (int)records_.size());
+    if (reloadAfter_ && g_browser && g_browser->GetMainFrame()) {
+      std::string curUrl = g_browser->GetMainFrame()->GetURL().ToString();
+      if (curUrl.empty() || curUrl == "about:blank") {
+        g_browser->GetMainFrame()->LoadURL(CefString(g_url.c_str()));
+      } else if (applied > 0) {
+        g_browser->Reload();
+      }
+    }
+  }
+
+ private:
+  std::vector<CookieRecord> records_;
+  bool reloadAfter_;
+  IMPLEMENT_REFCOUNTING(RestoreTask);
+};
+
+class CookieExportVisitor : public CefCookieVisitor {
+ public:
+  explicit CookieExportVisitor(bool force, HANDLE doneEvent = nullptr)
+      : force_(force), doneEvent_(doneEvent) {}
+
+  ~CookieExportVisitor() override {
+    if (doneEvent_ && !uploadStarted_) {
+      SetEvent(doneEvent_);
+    }
+  }
+
+  bool Visit(const CefCookie& cookie, int count, int total, bool& deleteCookie) override {
+    deleteCookie = false;
+    std::string name = CefString(&cookie.name).ToString();
+    std::string value = CefString(&cookie.value).ToString();
+    std::string domain = CefString(&cookie.domain).ToString();
+    std::string path = CefString(&cookie.path).ToString();
+
+    char numBuf[128];
+    snprintf(numBuf, sizeof(numBuf),
+             ",\"s\":%d,\"h\":%d,\"he\":%d,\"e\":%lld,\"ss\":%d,\"pr\":%d}",
+             cookie.secure ? 1 : 0,
+             cookie.httponly ? 1 : 0,
+             cookie.has_expires ? 1 : 0,
+             (long long)cookie.expires.val,
+             (int)cookie.same_site,
+             (int)cookie.priority);
+
+    std::string item = "{\"n\":\"" + sb::json::Escape(name) +
+                       "\",\"v\":\"" + sb::json::Escape(value) +
+                       "\",\"d\":\"" + sb::json::Escape(domain) +
+                       "\",\"p\":\"" + sb::json::Escape(path) + "\"" + numBuf;
+    items_.push_back(std::move(item));
+
+    if (count == total - 1) {
+      if (items_.empty() || (!force_ && !g_cloudRestored.load())) {
+        if (doneEvent_) SetEvent(doneEvent_);
+        return true;
+      }
+
+      std::string arr = "[";
+      for (size_t i = 0; i < items_.size(); ++i) {
+        if (i > 0) arr += ",";
+        arr += items_[i];
+      }
+      arr += "]";
+
+      std::string hash = Fnv1aHash(arr);
+      if (!force_ && hash == g_lastCookieHash) {
+        if (doneEvent_) SetEvent(doneEvent_);
+        return true;
+      }
+      if (g_syncInProgress.exchange(true)) {
+        if (doneEvent_) SetEvent(doneEvent_);
+        return true;
+      }
+      if (g_hwnd) InvalidateRect(g_hwnd, nullptr, FALSE);
+
+      uploadStarted_ = true;
+      int cookieCount = (int)items_.size();
+      HWND notifyHwnd = g_hwnd;
+      HANDLE ev = doneEvent_;
+      std::thread([arr = std::move(arr), hash, cookieCount, notifyHwnd, ev]() {
+        std::string err;
+        bool ok = g_sb.SaveCookies(arr, cookieCount, err);
+        if (ok) {
+          g_lastCookieHash = hash;
+          g_syncedCookieCount = cookieCount;
+          char msg[64];
+          snprintf(msg, sizeof(msg), "Synced (%d cookies)", cookieCount);
+          g_syncStatusText = msg;
+          Log("[sync] uploaded %d cookies to Supabase", cookieCount);
+        } else {
+          g_syncStatusText = "Sync failed: " + err;
+          Log("[sync] upload failed: %s", err.c_str());
+        }
+        g_syncInProgress.store(false);
+        if (ev) SetEvent(ev);
+        if (notifyHwnd) PostMessage(notifyHwnd, kSyncDoneMsg, ok ? 1 : 0, 0);
+      }).detach();
+    }
+    return true;
+  }
+
+ private:
+  bool force_;
+  HANDLE doneEvent_;
+  bool uploadStarted_ = false;
+  std::vector<std::string> items_;
+  IMPLEMENT_REFCOUNTING(CookieExportVisitor);
+};
+
+static void UploadCookies(bool force, HANDLE doneEvent = nullptr) {
+  if (!g_sb.IsSignedIn()) {
+    if (doneEvent) SetEvent(doneEvent);
+    return;
+  }
+  CefRefPtr<CefCookieManager> mgr = CefCookieManager::GetGlobalManager(nullptr);
+  if (!mgr) {
+    if (doneEvent) SetEvent(doneEvent);
+    return;
+  }
+  if (!mgr->VisitAllCookies(new CookieExportVisitor(force, doneEvent))) {
+    if (doneEvent) SetEvent(doneEvent);
+  }
+}
+
+static void RestoreCookiesFromCloud(bool reloadAfter) {
+  if (!g_sb.IsSignedIn()) return;
+  if (g_syncInProgress.exchange(true)) return;
+  HWND notifyHwnd = g_hwnd;
+  std::thread([reloadAfter, notifyHwnd]() {
+    std::string cookiesJson, updatedAt, err;
+    int count = 0;
+    bool ok = g_sb.FetchCookies(cookiesJson, count, updatedAt, err);
+    if (ok) {
+      sb::json::Value arr;
+      std::vector<CookieRecord> recs;
+      if (sb::json::Parse(cookiesJson, arr) && arr.type == sb::json::Value::J_ARR) {
+        recs.reserve(arr.arrVal.size());
+        for (const auto& item : arr.arrVal) {
+          CookieRecord r;
+          r.name = item.GetStr("n");
+          r.value = item.GetStr("v");
+          r.domain = item.GetStr("d");
+          r.path = item.GetStr("p", "/");
+          r.secure = item.GetInt("s", 0) != 0;
+          r.httponly = item.GetInt("h", 0) != 0;
+          r.hasExpires = item.GetInt("he", 0) != 0;
+          r.expires = item.GetInt("e", 0);
+          r.sameSite = (int)item.GetInt("ss", 0);
+          r.priority = (int)item.GetInt("pr", 1);
+          recs.push_back(std::move(r));
+        }
+      }
+      g_lastCookieHash = Fnv1aHash(cookiesJson);
+      g_syncedCookieCount = (int)recs.size();
+      char msg[64];
+      snprintf(msg, sizeof(msg), "Restored (%d cookies)", g_syncedCookieCount);
+      g_syncStatusText = msg;
+      if (!recs.empty()) {
+        CefPostTask(TID_UI, new RestoreTask(std::move(recs), reloadAfter));
+      } else {
+        Log("[sync] cloud cookie store is empty");
+        if (reloadAfter) {
+          CefPostTask(TID_UI, new RestoreTask({}, true));
+        }
+      }
+      g_cloudRestored.store(true);
+    } else {
+      g_syncStatusText = "Restore failed: " + err;
+      Log("[sync] fetch failed: %s", err.c_str());
+      if (reloadAfter) {
+        CefPostTask(TID_UI, new RestoreTask({}, true));
+      }
+    }
+    g_syncInProgress.store(false);
+    if (notifyHwnd) PostMessage(notifyHwnd, kSyncDoneMsg, ok ? 1 : 0, 0);
+  }).detach();
+}
+
+static void ClearAllCookies() {
+  CefRefPtr<CefCookieManager> mgr = CefCookieManager::GetGlobalManager(nullptr);
+  if (mgr) {
+    mgr->DeleteCookies(CefString(), CefString(), nullptr);
+    mgr->FlushStore(nullptr);
+  }
+  g_lastCookieHash.clear();
+  g_syncedCookieCount = 0;
+  g_cloudRestored.store(false);
+  g_syncStatusText = "Signed out";
+}
+
+}  // namespace cookiesync
+
 // JS results ride back on the console: ExecuteJavaScript discards return
 // values, so ExecJs wraps the snippet and logs 'CEFOV:<why>|<result>'.
 static void ExecJs(const std::string& snippet, const char* why);
@@ -742,7 +1073,7 @@ class OverlayClient : public CefClient,
   bool GetScreenPoint(CefRefPtr<CefBrowser> browser, int viewX, int viewY,
                       int& screenX, int& screenY) override {
     if (!g_hwnd) return false;
-    POINT p = { viewX, viewY + kHeader };
+    POINT p = { viewX + kLeftRail, viewY + kHeader };
     ClientToScreen(g_hwnd, &p);
     screenX = p.x; screenY = p.y;
     return true;
@@ -785,8 +1116,22 @@ class OverlayClient : public CefClient,
     ComposeAndPresent();
   }
 
-  // OAuth and popups must load in the main browser frame so login/auth works
-  // seamlessly in a single unified session across all tools.
+  // OAuth and popups must load in the main browser frame on TID_UI so login/auth
+  // works without cross-thread crashes.
+  class PopupNavTask : public CefTask {
+   public:
+    PopupNavTask(CefRefPtr<CefBrowser> b, CefString u) : b_(b), u_(u) {}
+    void Execute() override {
+      if (b_ && b_->GetMainFrame()) {
+        b_->GetMainFrame()->LoadURL(u_);
+      }
+    }
+   private:
+    CefRefPtr<CefBrowser> b_;
+    CefString u_;
+    IMPLEMENT_REFCOUNTING(PopupNavTask);
+  };
+
   bool OnBeforePopup(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame,
                      int popup_id, const CefString& target_url,
                      const CefString& target_frame_name,
@@ -799,12 +1144,8 @@ class OverlayClient : public CefClient,
     std::string url = target_url.ToString();
     Log("[popup] intercepted '%s' (disposition=%d gesture=%d) -> loading in same browser",
         url.c_str(), (int)target_disposition, (int)user_gesture);
-    if (!url.empty()) {
-      if (browser && browser->GetMainFrame()) {
-        browser->GetMainFrame()->LoadURL(target_url);
-      } else if (frame) {
-        frame->LoadURL(target_url);
-      }
+    if (!url.empty() && url != "about:blank") {
+      CefPostTask(TID_UI, new PopupNavTask(browser, target_url));
     }
     return true;   // cancel the popup window
   }
@@ -816,6 +1157,12 @@ class OverlayClient : public CefClient,
       browser->GetHost()->SetFocus(true);
       browser->GetHost()->WasResized();
     }
+    if (g_sb.IsSignedIn()) {
+      if (g_accountSwitched) {
+        cookiesync::ClearAllCookies();
+      }
+      cookiesync::RestoreCookiesFromCloud(true);
+    }
   }
 
   void OnBeforeClose(CefRefPtr<CefBrowser> browser) override {
@@ -823,11 +1170,62 @@ class OverlayClient : public CefClient,
   }
 
   // -- CefDisplayHandler -----------------------------------------------------
+class GoogleCookieResetVisitor : public CefCookieVisitor {
+ public:
+  GoogleCookieResetVisitor(CefRefPtr<CefBrowser> browser, std::string reloadUrl)
+      : browser_(browser), reloadUrl_(std::move(reloadUrl)) {}
+
+  bool Visit(const CefCookie& cookie, int count, int total, bool& deleteCookie) override {
+    std::string dom = CefString(&cookie.domain).ToString();
+    if (dom.find("google.com") != std::string::npos ||
+        dom.find("gstatic.com") != std::string::npos ||
+        dom.find("youtube.com") != std::string::npos) {
+      deleteCookie = true;
+      ++deleted_;
+    } else {
+      deleteCookie = false;
+    }
+    if (count == total - 1) {
+      Log("[cookie] GoogleCookieResetVisitor deleted %d Google cookies", deleted_);
+      g_lastCookieHash.clear();
+      if (browser_ && !reloadUrl_.empty()) {
+        CefPostTask(TID_UI, new PopupNavTask(browser_, CefString(reloadUrl_)));
+      }
+    }
+    return true;
+  }
+
+ private:
+  CefRefPtr<CefBrowser> browser_;
+  std::string reloadUrl_;
+  int deleted_ = 0;
+  IMPLEMENT_REFCOUNTING(GoogleCookieResetVisitor);
+};
+
   void OnAddressChange(CefRefPtr<CefBrowser> browser,
                        CefRefPtr<CefFrame> frame,
                        const CefString& url) override {
     if (frame && frame->IsMain()) {
       std::string u = url.ToString();
+      if (u.find("accounts.google.com/CookieMismatch") != std::string::npos) {
+        static DWORD s_lastResetTick = 0;
+        DWORD now = GetTickCount();
+        if (now - s_lastResetTick > 3000) {
+          s_lastResetTick = now;
+          Log("[cookie] detected Google CookieMismatch — purging all Google cookies and reloading");
+          std::string target = (g_activeSite >= 0 && g_activeSite < (int)g_sites.size())
+                                   ? g_sites[g_activeSite].defaultUrl
+                                   : "https://gemini.google.com/";
+          if (g_activeSite >= 0 && g_activeSite < (int)g_sites.size()) {
+            g_sites[g_activeSite].currentUrl = target;
+          }
+          CefRefPtr<CefCookieManager> mgr = CefCookieManager::GetGlobalManager(nullptr);
+          if (mgr) {
+            mgr->VisitAllCookies(new GoogleCookieResetVisitor(browser, target));
+          }
+        }
+        return;
+      }
       if (!u.empty() && u.find("about:blank") == std::string::npos) {
         if (g_activeSite >= 0 && g_activeSite < (int)g_sites.size()) {
           g_sites[g_activeSite].currentUrl = u;
@@ -881,6 +1279,51 @@ static void InitSiteTabs() {
   ReleaseDC(nullptr, screen);
 }
 
+static void ComputeSiteTabWidths(int startX, int maxX, std::vector<int>& outWidths) {
+  int n = (int)g_sites.size();
+  outWidths.assign(n, 0);
+  if (n == 0 || maxX <= startX + 20) return;
+
+  int gap = 4;
+  int availTabsW = maxX - startX - gap * (n - 1);
+  if (availTabsW < n * 24) {
+    gap = 2;
+    availTabsW = maxX - startX - gap * (n - 1);
+  }
+  if (availTabsW <= 0) return;
+
+  int naturalSum = 0;
+  for (int i = 0; i < n; ++i) {
+    naturalSum += (g_sites[i].tabWidth > 0 ? g_sites[i].tabWidth : 58);
+  }
+
+  if (naturalSum <= availTabsW) {
+    for (int i = 0; i < n; ++i) {
+      outWidths[i] = g_sites[i].tabWidth > 0 ? g_sites[i].tabWidth : 58;
+    }
+    return;
+  }
+
+  int used = 0;
+  for (int i = 0; i < n; ++i) {
+    int nat = g_sites[i].tabWidth > 0 ? g_sites[i].tabWidth : 58;
+    int w = (nat * availTabsW) / naturalSum;
+    if (w < 22) w = 22;
+    outWidths[i] = w;
+    used += w;
+  }
+  // Trim 1px from widest tabs if rounding pushed us slightly over availTabsW
+  while (used > availTabsW) {
+    int best = -1;
+    for (int i = 0; i < n; ++i) {
+      if (outWidths[i] > 22 && (best < 0 || outWidths[i] > outWidths[best])) best = i;
+    }
+    if (best < 0) break;
+    --outWidths[best];
+    --used;
+  }
+}
+
 static HeaderControl HitTestHeader(int wx, int wy, int winW) {
   if (wy < 0 || wy >= kHeader) return CTRL_NONE;
 
@@ -902,17 +1345,11 @@ static HeaderControl HitTestHeader(int wx, int wy, int winW) {
     return CTRL_CLEAR;
   }
 
-  // Back button
+  // Left corner: Back, Forward, Reload/Stop, Theme toggle on top
   if (wx >= 6 && wx <= 30) return CTRL_BACK;
-
-  // Forward button
   if (wx >= 34 && wx <= 58) return CTRL_FORWARD;
-
-  // Reload button
-  if (wx >= 62 && wx <= 130) return CTRL_RELOAD;
-
-  // Search button
-  if (wx >= 134 && wx <= 204) return CTRL_SEARCH;
+  if (wx >= 62 && wx <= 88) return CTRL_RELOAD;
+  if (wx >= 92 && wx <= 118) return CTRL_THEME;
 
   // Typing toggle button (anchored right before sidebar)
   int typX1 = SidebarLeft(winW) - 8;
@@ -928,19 +1365,19 @@ static HeaderControl HitTestHeader(int wx, int wy, int winW) {
     return CTRL_SHIFT;
   }
 
-  // Tabs
-  int curX = 216;
-  int maxTabsX = shfX0 - 16;
-  for (int i = 0; i < (int)g_sites.size(); ++i) {
-    int tabW = g_sites[i].tabWidth > 0 ? g_sites[i].tabWidth : 58;
-    if (curX + tabW > maxTabsX) break;
+  return CTRL_NONE;
+}
 
-    if (wx >= curX && wx <= curX + tabW) {
+static HeaderControl HitTestLeftRail(int wx, int wy, int winH) {
+  if (wx < 0 || wx >= kLeftRail || wy < kHeader || wy >= winH) return CTRL_NONE;
+  int y = kHeader + 8;
+  for (int i = 0; i < (int)g_sites.size(); ++i) {
+    if (wx >= 5 && wx <= 33 && wy >= y && wy <= y + 28) {
       return (HeaderControl)(CTRL_TAB_BASE + i);
     }
-    curX += tabW + 4;
+    y += 34;
+    if (y + 28 > winH - 4) break;
   }
-
   return CTRL_NONE;
 }
 
@@ -984,6 +1421,24 @@ class OverlayApp : public CefApp, public CefBrowserProcessHandler {
     }
   }
 
+  void OnContextInitialized() override {
+    CefRefPtr<CefPreferenceManager> prefs = CefPreferenceManager::GetGlobalPreferenceManager();
+    if (prefs) {
+      CefString err;
+      CefRefPtr<CefValue> vZero = CefValue::Create();
+      vZero->SetInt(0);
+      prefs->SetPreference("profile.cookie_controls_mode", vZero, err);
+
+      CefRefPtr<CefValue> vAllow = CefValue::Create();
+      vAllow->SetInt(1);
+      prefs->SetPreference("profile.default_content_setting_values.cookies", vAllow, err);
+
+      CefRefPtr<CefValue> vFalse = CefValue::Create();
+      vFalse->SetBool(false);
+      prefs->SetPreference("profile.block_third_party_cookies", vFalse, err);
+    }
+  }
+
   void OnBeforeCommandLineProcessing(const CefString& process_type,
                                      CefRefPtr<CefCommandLine> command_line) override {
     // CPU-only rendering via SwiftShader (pure-software GL): the --disable-gpu
@@ -994,6 +1449,16 @@ class OverlayApp : public CefApp, public CefBrowserProcessHandler {
     command_line->AppendSwitch("enable-unsafe-swiftshader");
     command_line->AppendSwitch("no-first-run");
     command_line->AppendSwitch("disable-blink-features=AutomationControlled");
+    command_line->AppendSwitchWithValue(
+        "disable-features",
+        "TrackingProtection3pcd,ThirdPartyStoragePartitioning,FedCm,FedCmWithoutThirdPartyCookies");
+    // 2GB RAM / low-end PC optimizations
+    command_line->AppendSwitchWithValue("renderer-process-limit", "1");
+    command_line->AppendSwitch("process-per-site");
+    command_line->AppendSwitch("disable-background-networking");
+    command_line->AppendSwitch("disable-component-update");
+    command_line->AppendSwitch("disable-extensions");
+    command_line->AppendSwitchWithValue("js-flags", "--max-old-space-size=256");
   }
 
  private:
@@ -1723,7 +2188,7 @@ static void ThumbDropOrCancel(int wx, int wy, int clientW) {
   ghost::Hide();
   InvalidateRect(g_hwnd, nullptr, FALSE);
   ComposeAndPresent();   // erase the ghost from the composite
-  bool overPage = wx < SidebarLeft(clientW) && wy >= kHeader;
+  bool overPage = wx >= kLeftRail && wx < SidebarLeft(clientW) && wy >= kHeader;
   Log("[thumb] drop at %d,%d idx=%d %s", wx, wy, idx,
       overPage ? "-> inject" : "-> cancel");
   if (idx < 0 || idx >= (int)g_thumbs.size()) return;
@@ -1773,6 +2238,7 @@ constexpr UINT kChordTabNext = WM_APP + 27; // Ctrl+Tab over the overlay
 constexpr UINT kRouterKeyMsg = WM_APP + 28; // keyboard event delivery for typing
 constexpr UINT kChordShiftToggle = WM_APP + 29; // Ctrl+Alt+K
 constexpr UINT kChordSiteBase = WM_APP + 30; // Ctrl+1..5 over the overlay
+constexpr UINT kChordRestart  = WM_APP + 37; // Alt+R restart app
 
 struct RouterEvent { unsigned msg; int x, y, data; };
 struct RouterKeyEvent { unsigned msg; DWORD vkCode; DWORD scanCode; DWORD flags; };
@@ -2004,6 +2470,7 @@ static LRESULT CALLBACK KbProc(int code, WPARAM wParam, LPARAM lParam) {
     if (alt && !ctrl && ks->vkCode == VK_OEM_3) msg = kChordToggle;
     else if (alt && ks->vkCode == 'S') msg = kChordShot;
     else if (alt && ks->vkCode == 'Q') msg = kChordQuit;
+    else if (alt && ks->vkCode == 'R') msg = kChordRestart;
     else if (ctrl && alt && ks->vkCode == 'T') msg = kChordTypingToggle;
     else if (ctrl && alt && ks->vkCode == 'K') msg = kChordShiftToggle;
     else if (ctrl && !alt && ks->vkCode == 'V' && g_routing && IsVisible()) {
@@ -3156,7 +3623,7 @@ static void RestoreFromMiniCircle() {
   }
 
   if (g_browser && g_browser->GetHost()) {
-    AllocPage(SidebarLeft(w), h - kHeader);
+    AllocPage(PageWidth(w), h - kHeader);
     g_browser->GetHost()->WasResized();
   }
 
@@ -3307,6 +3774,7 @@ static void DeliverToPage(unsigned msg, int sx, int sy, int data) {
       HeaderControl hit = HitTestHeader(wx, wy, clientW);
       if (hit == CTRL_CLOSE) {
         Log("[ui] Close 'X' button clicked by user — minimizing to circle");
+        if (g_sb.IsSignedIn()) cookiesync::UploadCookies(false);
         EnterMiniCircle();
         return;
       }
@@ -3338,6 +3806,13 @@ static void DeliverToPage(unsigned msg, int sx, int sy, int data) {
             Log("[nav] reloading active page");
           }
         }
+        InvalidateRect(g_hwnd, nullptr, FALSE);
+        ComposeAndPresent();
+        return;
+      }
+      if (hit == CTRL_THEME) {
+        g_darkTheme = !g_darkTheme;
+        Log("[theme] switched to %s", g_darkTheme ? "DARK" : "LIGHT");
         InvalidateRect(g_hwnd, nullptr, FALSE);
         ComposeAndPresent();
         return;
@@ -3473,8 +3948,30 @@ static void DeliverToPage(unsigned msg, int sx, int sy, int data) {
     }
   }
 
+  // Left AI tool icon rail
+  if (wx < kLeftRail && wy >= hdr) {
+    if (msg == WM_MOUSEMOVE && !g_dragging && !g_resizing) {
+      HeaderControl hit = HitTestLeftRail(wx, wy, clientH);
+      if (hit != g_hoverCtrl) {
+        g_hoverCtrl = hit;
+        InvalidateRect(g_hwnd, nullptr, FALSE);
+        ComposeAndPresent();
+      }
+      return;
+    }
+    if (msg == WM_LBUTTONDOWN) {
+      HeaderControl hit = HitTestLeftRail(wx, wy, clientH);
+      if (hit >= CTRL_TAB_BASE && hit < CTRL_TAB_BASE + (int)g_sites.size()) {
+        int siteIdx = (int)hit - CTRL_TAB_BASE;
+        SwitchToSite(siteIdx);
+      }
+      return;
+    }
+    return;
+  }
+
   // Page area: forward to CEF as OSR events in view (page) coordinates.
-  int cx = wx;
+  int cx = wx - kLeftRail;
   int cy = wy - hdr;
   if (cx < 0) cx = 0;
   if (cy < 0) cy = 0;
@@ -3556,14 +4053,16 @@ static void CompositeDragGhost(int winW, int winH) {
 }
 
 static void DrawTopBar(HDC hdc, int winW, int hdr) {
+  const ThemeColors& th = GetTheme();
+
   // 1. Header background
   RECT headRc = { 0, 0, winW, hdr };
-  HBRUSH barBrush = CreateSolidBrush(RGB(0x23, 0x22, 0x27));
+  HBRUSH barBrush = CreateSolidBrush(th.bgBar);
   FillRect(hdc, &headRc, barBrush);
   DeleteObject(barBrush);
 
   // Subtle bottom border for header
-  HPEN sepPen = CreatePen(PS_SOLID, 1, RGB(0x36, 0x34, 0x3D));
+  HPEN sepPen = CreatePen(PS_SOLID, 1, th.border);
   HGDIOBJ oldPen = SelectObject(hdc, sepPen);
   MoveToEx(hdc, 0, hdr - 1, nullptr);
   LineTo(hdc, winW, hdr - 1);
@@ -3597,59 +4096,48 @@ static void DrawTopBar(HDC hdc, int winW, int hdr) {
     DeleteObject(br);
   };
 
-  // 2. Navigation buttons: Back, Forward, Reload, Search
+  // 2. Left corner: Back, Forward, Reload/Stop, Theme Toggle
   HGDIOBJ oldFont = SelectObject(hdc, fontSym ? fontSym : fontNorm);
 
   // Back button
   RECT backRc = { 6, btnY0, 30, btnY1 };
   bool backHover = (g_hoverCtrl == CTRL_BACK);
   if (backHover && g_canGoBack) {
-    DrawPill(backRc, RGB(0x35, 0x33, 0x3D), RGB(0x48, 0x46, 0x54));
+    DrawPill(backRc, th.pillHover, th.pillBorder);
   }
-  SetTextColor(hdc, g_canGoBack ? (backHover ? RGB(0xFF, 0xFF, 0xFF) : RGB(0xC2, 0xBF, 0xCC))
-                                : RGB(0x56, 0x54, 0x5E));
+  SetTextColor(hdc, g_canGoBack ? (backHover ? th.textPrimary : th.textMuted) : th.textDim);
   DrawTextW(hdc, L"\u25C0", -1, &backRc, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 
   // Forward button
   RECT fwdRc = { 34, btnY0, 58, btnY1 };
   bool fwdHover = (g_hoverCtrl == CTRL_FORWARD);
   if (fwdHover && g_canGoForward) {
-    DrawPill(fwdRc, RGB(0x35, 0x33, 0x3D), RGB(0x48, 0x46, 0x54));
+    DrawPill(fwdRc, th.pillHover, th.pillBorder);
   }
-  SetTextColor(hdc, g_canGoForward ? (fwdHover ? RGB(0xFF, 0xFF, 0xFF) : RGB(0xC2, 0xBF, 0xCC))
-                                   : RGB(0x56, 0x54, 0x5E));
+  SetTextColor(hdc, g_canGoForward ? (fwdHover ? th.textPrimary : th.textMuted) : th.textDim);
   DrawTextW(hdc, L"\u25B6", -1, &fwdRc, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 
-  // Reload button
-  RECT reloadRc = { 62, btnY0, 130, btnY1 };
+  // Reload / Stop icon button
+  RECT reloadRc = { 62, btnY0, 88, btnY1 };
   bool reloadHover = (g_hoverCtrl == CTRL_RELOAD);
-  if (reloadHover) {
-    DrawPill(reloadRc, RGB(0x35, 0x33, 0x3D), RGB(0x48, 0x46, 0x54));
-  } else {
-    DrawPill(reloadRc, RGB(0x27, 0x26, 0x2C), RGB(0x2F, 0x2E, 0x34));
-  }
-  SetTextColor(hdc, reloadHover ? RGB(0xFF, 0xFF, 0xFF) : RGB(0xC2, 0xBF, 0xCC));
-  SelectObject(hdc, fontBold);
-  DrawTextW(hdc, g_isLoading ? L"STOP" : L"RELOAD", -1, &reloadRc, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+  DrawPill(reloadRc, reloadHover ? th.pillHover : th.pillBg,
+           reloadHover ? th.accent : th.pillBorder);
+  SetTextColor(hdc, reloadHover ? th.textPrimary : th.textMuted);
+  DrawTextW(hdc, g_isLoading ? L"\u2715" : L"\u21BB", -1, &reloadRc, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 
-  // Search button (Quick Google Search)
-  RECT searchRc = { 134, btnY0, 204, btnY1 };
-  bool searchHover = (g_hoverCtrl == CTRL_SEARCH);
-  if (searchHover) {
-    DrawPill(searchRc, RGB(0x2A, 0x36, 0x4A), RGB(0x42, 0x85, 0xF4));
-    SetTextColor(hdc, RGB(0xFF, 0xFF, 0xFF));
-  } else {
-    DrawPill(searchRc, RGB(0x27, 0x26, 0x2C), RGB(0x2F, 0x2E, 0x34));
-    SetTextColor(hdc, RGB(0xC2, 0xBF, 0xCC));
-  }
-  SelectObject(hdc, fontBold);
-  DrawTextW(hdc, L"SEARCH", -1, &searchRc, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+  // Theme Toggle button (Dark/Light) right next to Reload
+  RECT themeRc = { 92, btnY0, 118, btnY1 };
+  bool themeHover = (g_hoverCtrl == CTRL_THEME);
+  DrawPill(themeRc, themeHover ? th.pillHover : th.pillBg,
+           themeHover ? th.accent : th.pillBorder);
+  SetTextColor(hdc, themeHover ? th.accent : th.textMuted);
+  DrawTextW(hdc, g_darkTheme ? L"\u263E" : L"\u2600", -1, &themeRc, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 
   // Divider
-  HPEN divPen = CreatePen(PS_SOLID, 1, RGB(0x3E, 0x3C, 0x46));
+  HPEN divPen = CreatePen(PS_SOLID, 1, th.border);
   HGDIOBJ prevPen = SelectObject(hdc, divPen);
-  MoveToEx(hdc, 210, 6, nullptr);
-  LineTo(hdc, 210, hdr - 6);
+  MoveToEx(hdc, 124, 6, nullptr);
+  LineTo(hdc, 124, hdr - 6);
   SelectObject(hdc, prevPen);
   DeleteObject(divPen);
 
@@ -3661,23 +4149,15 @@ static void DrawTopBar(HDC hdc, int winW, int hdr) {
   bool typingOn = g_typingEnabled.load();
 
   if (typingOn) {
-    if (typHover) {
-      DrawPill(typRc, RGB(0x22, 0x58, 0x42), RGB(0x32, 0xB6, 0x88));
-    } else {
-      DrawPill(typRc, RGB(0x18, 0x42, 0x32), RGB(0x25, 0x8A, 0x67));
-    }
+    DrawPill(typRc, typHover ? th.pillHover : th.pillActive, th.accent);
   } else {
-    if (typHover) {
-      DrawPill(typRc, RGB(0x35, 0x33, 0x3D), RGB(0x4C, 0x4A, 0x56));
-    } else {
-      DrawPill(typRc, RGB(0x27, 0x26, 0x2C), RGB(0x2F, 0x2E, 0x34));
-    }
+    DrawPill(typRc, typHover ? th.pillHover : th.pillBg, th.pillBorder);
   }
 
-  // Typing Dot indicator
+  // Typing Dot indicator (crimson when active, muted when off — no green!)
   int typDotX = typX0 + 10;
   int typDotY = (btnY0 + btnY1) / 2 - 3;
-  COLORREF typDotColor = typingOn ? RGB(0x2E, 0xE5, 0x9D) : RGB(0x76, 0x74, 0x82);
+  COLORREF typDotColor = typingOn ? th.accent : th.textDim;
   HBRUSH typDotBr = CreateSolidBrush(typDotColor);
   HPEN typDotPn = CreatePen(PS_SOLID, 1, typDotColor);
   HGDIOBJ oBr = SelectObject(hdc, typDotBr);
@@ -3691,7 +4171,7 @@ static void DrawTopBar(HDC hdc, int winW, int hdr) {
   // Text label: "TYPE: ON" / "TYPE: OFF"
   SelectObject(hdc, fontBold);
   RECT typTextRc = { typX0 + 22, btnY0, typX1 - 4, btnY1 };
-  SetTextColor(hdc, typingOn ? RGB(0xFF, 0xFF, 0xFF) : (typHover ? RGB(0xEB, 0xE9, 0xF2) : RGB(0xA2, 0xA0, 0xAC)));
+  SetTextColor(hdc, typingOn ? th.textPrimary : (typHover ? th.textPrimary : th.textMuted));
   DrawTextW(hdc, typingOn ? L"TYPE: ON" : L"TYPE: OFF", -1, &typTextRc, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
 
   // Shift toggle button (anchored left of typing button)
@@ -3702,23 +4182,15 @@ static void DrawTopBar(HDC hdc, int winW, int hdr) {
   bool shiftOn = g_shiftToggle.load();
 
   if (shiftOn) {
-    if (shfHover) {
-      DrawPill(shfRc, RGB(0x23, 0x48, 0x6A), RGB(0x3B, 0x82, 0xF6));
-    } else {
-      DrawPill(shfRc, RGB(0x19, 0x36, 0x52), RGB(0x25, 0x63, 0xEB));
-    }
+    DrawPill(shfRc, shfHover ? th.pillHover : th.pillActive, th.accent);
   } else {
-    if (shfHover) {
-      DrawPill(shfRc, RGB(0x35, 0x33, 0x3D), RGB(0x4C, 0x4A, 0x56));
-    } else {
-      DrawPill(shfRc, RGB(0x27, 0x26, 0x2C), RGB(0x2F, 0x2E, 0x34));
-    }
+    DrawPill(shfRc, shfHover ? th.pillHover : th.pillBg, th.pillBorder);
   }
 
   // Shift Dot indicator
   int shfDotX = shfX0 + 10;
   int shfDotY = (btnY0 + btnY1) / 2 - 3;
-  COLORREF shfDotColor = shiftOn ? RGB(0x60, 0xA5, 0xFA) : RGB(0x76, 0x74, 0x82);
+  COLORREF shfDotColor = shiftOn ? th.accent : th.textDim;
   HBRUSH shfDotBr = CreateSolidBrush(shfDotColor);
   HPEN shfDotPn = CreatePen(PS_SOLID, 1, shfDotColor);
   HGDIOBJ osBr = SelectObject(hdc, shfDotBr);
@@ -3732,11 +4204,11 @@ static void DrawTopBar(HDC hdc, int winW, int hdr) {
   // Text label: "SHIFT: ON" / "SHIFT: OFF"
   SelectObject(hdc, fontBold);
   RECT shfTextRc = { shfX0 + 22, btnY0, shfX1 - 4, btnY1 };
-  SetTextColor(hdc, shiftOn ? RGB(0xFF, 0xFF, 0xFF) : (shfHover ? RGB(0xEB, 0xE9, 0xF2) : RGB(0xA2, 0xA0, 0xAC)));
+  SetTextColor(hdc, shiftOn ? th.textPrimary : (shfHover ? th.textPrimary : th.textMuted));
   DrawTextW(hdc, shiftOn ? L"SHIFT: ON" : L"SHIFT: OFF", -1, &shfTextRc, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
 
   // Divider between shift and type buttons
-  HPEN divPenMid = CreatePen(PS_SOLID, 1, RGB(0x3E, 0x3C, 0x46));
+  HPEN divPenMid = CreatePen(PS_SOLID, 1, th.border);
   HGDIOBJ prevPenMid = SelectObject(hdc, divPenMid);
   MoveToEx(hdc, typX0 - 4, 6, nullptr);
   LineTo(hdc, typX0 - 4, hdr - 6);
@@ -3744,76 +4216,20 @@ static void DrawTopBar(HDC hdc, int winW, int hdr) {
   DeleteObject(divPenMid);
 
   // Divider before shift button
-  HPEN divPenShf = CreatePen(PS_SOLID, 1, RGB(0x3E, 0x3C, 0x46));
+  HPEN divPenShf = CreatePen(PS_SOLID, 1, th.border);
   HGDIOBJ prevPenShf = SelectObject(hdc, divPenShf);
   MoveToEx(hdc, shfX0 - 8, 6, nullptr);
   LineTo(hdc, shfX0 - 8, hdr - 6);
   SelectObject(hdc, prevPenShf);
   DeleteObject(divPenShf);
 
-  // 3. Site Tabs
-  int curX = 216;
-  int maxTabsX = shfX0 - 16;
-  for (int i = 0; i < (int)g_sites.size(); ++i) {
-    int tabW = g_sites[i].tabWidth > 0 ? g_sites[i].tabWidth : 58;
-    if (curX + tabW > maxTabsX) break;
-
-    RECT tabRc = { curX, btnY0, curX + tabW, btnY1 };
-    bool isActive = (i == g_activeSite);
-    bool isHover = (g_hoverCtrl == (CTRL_TAB_BASE + i));
-
-    if (isActive) {
-      DrawPill(tabRc, RGB(0x35, 0x33, 0x3C), RGB(0x4C, 0x4A, 0x56));
-    } else if (isHover) {
-      DrawPill(tabRc, RGB(0x2D, 0x2C, 0x33), RGB(0x3E, 0x3C, 0x46));
-    } else {
-      DrawPill(tabRc, RGB(0x27, 0x26, 0x2C), RGB(0x2F, 0x2E, 0x34));
-    }
-
-    // Indicator Dot (brand color)
-    int dotX = curX + 9;
-    int dotY = (btnY0 + btnY1) / 2 - 3;
-    COLORREF dotColor = g_sites[i].accentColor;
-    if (!isActive && !isHover) {
-      BYTE r = GetRValue(dotColor) * 3 / 4;
-      BYTE g = GetGValue(dotColor) * 3 / 4;
-      BYTE b = GetBValue(dotColor) * 3 / 4;
-      dotColor = RGB(r, g, b);
-    }
-    HBRUSH dotBr = CreateSolidBrush(dotColor);
-    HPEN dotPn = CreatePen(PS_SOLID, 1, dotColor);
-    HGDIOBJ obTab = SelectObject(hdc, dotBr);
-    HGDIOBJ opTab = SelectObject(hdc, dotPn);
-    Ellipse(hdc, dotX, dotY, dotX + 6, dotY + 6);
-    SelectObject(hdc, opTab);
-    SelectObject(hdc, obTab);
-    DeleteObject(dotPn);
-    DeleteObject(dotBr);
-
-    // Active bottom accent bar
-    if (isActive) {
-      RECT accRc = { curX + 6, btnY1 - 2, curX + tabW - 6, btnY1 };
-      HBRUSH accBr = CreateSolidBrush(g_sites[i].accentColor);
-      FillRect(hdc, &accRc, accBr);
-      DeleteObject(accBr);
-    }
-
-    // Text label
-    SelectObject(hdc, isActive ? fontBold : fontNorm);
-    RECT textRc = { curX + 19, btnY0, curX + tabW - 6, btnY1 - (isActive ? 1 : 0) };
-    SetTextColor(hdc, isActive ? RGB(0xFF, 0xFF, 0xFF) : (isHover ? RGB(0xEB, 0xE9, 0xF2) : RGB(0xA2, 0xA0, 0xAC)));
-    DrawTextW(hdc, g_sites[i].name.c_str(), -1, &textRc, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
-
-    curX += tabW + 4;
-  }
-
-  // Drag area with centered grip (between tabs and typing button)
-  int dragLeft = curX + 6;
-  int dragRight = typX0 - 14;
+  // Drag area with centered grip (between theme button and shift button)
+  int dragLeft = 130;
+  int dragRight = shfX0 - 14;
   if (dragRight > dragLeft + 24) {
     int gcx = (dragLeft + dragRight) / 2;
     int gcy = hdr / 2;
-    HBRUSH gripBr = CreateSolidBrush(RGB(0x6E, 0x6C, 0x78));
+    HBRUSH gripBr = CreateSolidBrush(th.textDim);
     for (int j = -2; j <= 2; ++j) {
       if (j == 0) continue;
       int gx = gcx + (j > 0 ? (j - 1) * 7 + 4 : j * 7 + 3);
@@ -3826,26 +4242,18 @@ static void DrawTopBar(HDC hdc, int winW, int hdr) {
   // 5. CLEAR button (above sidebar, left of Close button)
   RECT clearRc = { SidebarLeft(winW) + 4, btnY0, winW - 32, btnY1 };
   bool clearHover = (g_hoverCtrl == CTRL_CLEAR);
-  if (clearHover) {
-    DrawPill(clearRc, RGB(0x3D, 0x28, 0x2C), RGB(0x56, 0x36, 0x3C));
-    SetTextColor(hdc, RGB(0xFF, 0x88, 0x88));
-  } else {
-    DrawPill(clearRc, RGB(0x27, 0x26, 0x2C), RGB(0x2F, 0x2E, 0x34));
-    SetTextColor(hdc, RGB(0xB8, 0xB6, 0xC2));
-  }
+  DrawPill(clearRc, clearHover ? th.pillHover : th.pillBg,
+           clearHover ? th.accent : th.pillBorder);
+  SetTextColor(hdc, clearHover ? th.accent : th.textMuted);
   SelectObject(hdc, fontBold);
   DrawTextW(hdc, L"CLEAR", -1, &clearRc, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 
   // 6. CLOSE (X) button (far top-right)
   RECT closeRc = { winW - 28, btnY0, winW - 4, btnY1 };
   bool closeHover = (g_hoverCtrl == CTRL_CLOSE);
-  if (closeHover) {
-    DrawPill(closeRc, RGB(0x8B, 0x1A, 0x1A), RGB(0xE8, 0x11, 0x23));
-    SetTextColor(hdc, RGB(0xFF, 0xFF, 0xFF));
-  } else {
-    DrawPill(closeRc, RGB(0x27, 0x26, 0x2C), RGB(0x2F, 0x2E, 0x34));
-    SetTextColor(hdc, RGB(0xB8, 0xB6, 0xC2));
-  }
+  DrawPill(closeRc, closeHover ? th.accent : th.pillBg,
+           closeHover ? th.accent : th.pillBorder);
+  SetTextColor(hdc, closeHover ? RGB(0xFF, 0xFF, 0xFF) : th.textMuted);
   SelectObject(hdc, fontSym ? fontSym : fontBold);
   DrawTextW(hdc, L"\u2715", -1, &closeRc, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 
@@ -3857,6 +4265,7 @@ static void DrawTopBar(HDC hdc, int winW, int hdr) {
 }
 
 static void DrawSidebarShotButton(HDC hdc, int winW, int hdr) {
+  const ThemeColors& th = GetTheme();
   int btnX0 = SidebarLeft(winW) + kThumbPad;
   int btnW = kThumbW;
   int btnX1 = btnX0 + btnW;
@@ -3865,8 +4274,8 @@ static void DrawSidebarShotButton(HDC hdc, int winW, int hdr) {
   RECT btnRc = { btnX0, btnY0, btnX1, btnY1 };
 
   // Draw modern pill button
-  HBRUSH br = CreateSolidBrush(g_shotBtnHover ? RGB(0x2E, 0x4B, 0x75) : RGB(0x23, 0x36, 0x4E));
-  HPEN pn = CreatePen(PS_SOLID, 1, g_shotBtnHover ? RGB(0x60, 0xA5, 0xFA) : RGB(0x3B, 0x61, 0x8F));
+  HBRUSH br = CreateSolidBrush(g_shotBtnHover ? th.pillHover : th.pillActive);
+  HPEN pn = CreatePen(PS_SOLID, 1, g_shotBtnHover ? th.accent : th.pillBorder);
   HGDIOBJ ob = SelectObject(hdc, br);
   HGDIOBJ op = SelectObject(hdc, pn);
   RoundRect(hdc, btnRc.left, btnRc.top, btnRc.right, btnRc.bottom, 8, 8);
@@ -3880,7 +4289,7 @@ static void DrawSidebarShotButton(HDC hdc, int winW, int hdr) {
   int camY = btnY0 + 8;
   int camW = 14;
   int camH = 11;
-  COLORREF iconCol = g_shotBtnHover ? RGB(0xFF, 0xFF, 0xFF) : RGB(0x93, 0xC5, 0xFD);
+  COLORREF iconCol = g_shotBtnHover ? th.accent : th.textMuted;
   HPEN camPen = CreatePen(PS_SOLID, 1, iconCol);
   HGDIOBJ prevPen = SelectObject(hdc, camPen);
   HGDIOBJ prevBrush = SelectObject(hdc, GetStockObject(NULL_BRUSH));
@@ -3902,7 +4311,7 @@ static void DrawSidebarShotButton(HDC hdc, int winW, int hdr) {
                               CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
   HGDIOBJ oldF = SelectObject(hdc, fontBold);
   SetBkMode(hdc, TRANSPARENT);
-  SetTextColor(hdc, g_shotBtnHover ? RGB(0xFF, 0xFF, 0xFF) : RGB(0xE0, 0xF2, 0xFE));
+  SetTextColor(hdc, g_shotBtnHover ? th.textPrimary : th.textMuted);
   RECT textRc = { camX + camW + 5, btnY0, btnX1 - 4, btnY1 };
   DrawTextW(hdc, L"SHOT", -1, &textRc, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
   SelectObject(hdc, oldF);
@@ -3910,7 +4319,7 @@ static void DrawSidebarShotButton(HDC hdc, int winW, int hdr) {
 
   // Subtle separator line below button
   int sepY = btnY1 + 5;
-  HPEN sepPen = CreatePen(PS_SOLID, 1, RGB(0x36, 0x34, 0x3D));
+  HPEN sepPen = CreatePen(PS_SOLID, 1, th.border);
   HGDIOBJ prevSep = SelectObject(hdc, sepPen);
   MoveToEx(hdc, SidebarLeft(winW) + 6, sepY, nullptr);
   LineTo(hdc, winW - 6, sepY);
@@ -3923,11 +4332,90 @@ static void DrawChrome(HDC hdc, int winW, int winH) {
 
   DrawTopBar(hdc, winW, hdr);
 
+  // Left AI tool icon rail (G=Gemini, M=Mail, C=ChatGPT, P=Perplexity, D=DeepSeek, A=Claude, S=Search)
+  const ThemeColors& th = GetTheme();
+  {
+    RECT railRc = { 0, hdr, kLeftRail, winH };
+    HBRUSH railBg = CreateSolidBrush(th.bgRail);
+    FillRect(hdc, &railRc, railBg);
+    DeleteObject(railBg);
+
+    HPEN railSep = CreatePen(PS_SOLID, 1, th.border);
+    HGDIOBJ oldP = SelectObject(hdc, railSep);
+    MoveToEx(hdc, kLeftRail - 1, hdr, nullptr);
+    LineTo(hdc, kLeftRail - 1, winH);
+    SelectObject(hdc, oldP);
+    DeleteObject(railSep);
+
+    HFONT railFont = CreateFontW(-13, 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE,
+                                 DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+                                 CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
+    HGDIOBJ oldRF = SelectObject(hdc, railFont);
+    SetBkMode(hdc, TRANSPARENT);
+
+    int y = hdr + 8;
+    for (int i = 0; i < (int)g_sites.size(); ++i) {
+      if (y + 28 > winH - 4) break;
+      bool isActive = (i == g_activeSite);
+      bool isHover = (g_hoverCtrl == (CTRL_TAB_BASE + i));
+      RECT btnRc = { 5, y, 33, y + 28 };
+
+      HBRUSH br = CreateSolidBrush(isActive ? th.pillActive : (isHover ? th.pillHover : th.pillBg));
+      HPEN pn = CreatePen(PS_SOLID, 1, isActive ? g_sites[i].accentColor : (isHover ? th.accent : th.pillBorder));
+      HGDIOBJ ob = SelectObject(hdc, br);
+      HGDIOBJ op = SelectObject(hdc, pn);
+      RoundRect(hdc, btnRc.left, btnRc.top, btnRc.right, btnRc.bottom, 7, 7);
+      SelectObject(hdc, op);
+      SelectObject(hdc, ob);
+      DeleteObject(pn);
+      DeleteObject(br);
+
+      if (isActive) {
+        RECT acc = { 2, y + 5, 4, y + 23 };
+        HBRUSH accBr = CreateSolidBrush(g_sites[i].accentColor);
+        FillRect(hdc, &acc, accBr);
+        DeleteObject(accBr);
+      }
+
+      const wchar_t* letter = L"?";
+      if (g_sites[i].name == L"Gemini") letter = L"G";
+      else if (g_sites[i].name == L"Gmail") letter = L"M";
+      else if (g_sites[i].name == L"ChatGPT") letter = L"C";
+      else if (g_sites[i].name == L"Perplexity") letter = L"P";
+      else if (g_sites[i].name == L"DeepSeek") letter = L"D";
+      else if (g_sites[i].name == L"Claude") letter = L"A";
+      else if (g_sites[i].name == L"Google") letter = L"S";
+      else if (!g_sites[i].name.empty()) {
+        static wchar_t cBuf[2] = { 0, 0 };
+        cBuf[0] = g_sites[i].name[0];
+        letter = cBuf;
+      }
+
+      COLORREF col = g_sites[i].accentColor;
+      if (!isActive && !isHover) {
+        col = RGB(GetRValue(col) * 4 / 5, GetGValue(col) * 4 / 5, GetBValue(col) * 4 / 5);
+      }
+      SetTextColor(hdc, isActive ? th.textPrimary : col);
+      DrawTextW(hdc, letter, -1, &btnRc, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+
+      y += 34;
+    }
+    SelectObject(hdc, oldRF);
+    DeleteObject(railFont);
+  }
+
   // Sidebar band + thumbnails.
   RECT sideRc = { SidebarLeft(winW), hdr, winW, winH };
-  HBRUSH sideBg = CreateSolidBrush(RGB(0x23, 0x22, 0x27));
+  HBRUSH sideBg = CreateSolidBrush(th.bgSidebar);
   FillRect(hdc, &sideRc, sideBg);
   DeleteObject(sideBg);
+
+  HPEN sideSep = CreatePen(PS_SOLID, 1, th.border);
+  HGDIOBJ oldSS = SelectObject(hdc, sideSep);
+  MoveToEx(hdc, SidebarLeft(winW), hdr, nullptr);
+  LineTo(hdc, SidebarLeft(winW), winH);
+  SelectObject(hdc, oldSS);
+  DeleteObject(sideSep);
 
   int topY = hdr + kThumbAreaTopOffset;
   HRGN clipRgn = CreateRectRgn(SidebarLeft(winW), topY, winW, winH);
@@ -3939,7 +4427,7 @@ static void DrawChrome(HDC hdc, int winW, int winH) {
   bmi.bmiHeader.biBitCount = 32;
   bmi.bmiHeader.biCompression = BI_RGB;
 
-  HPEN border = CreatePen(PS_SOLID, 1, RGB(0x4A, 0x48, 0x50));
+  HPEN border = CreatePen(PS_SOLID, 1, th.pillBorder);
   HGDIOBJ oldPen = SelectObject(hdc, border);
   HGDIOBJ oldBrush = SelectObject(hdc, GetStockObject(NULL_BRUSH));
   for (int i = 0; i < (int)g_thumbs.size(); ++i) {
@@ -3967,7 +4455,7 @@ static void DrawChrome(HDC hdc, int winW, int winH) {
                                   DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
                                   CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
     HGDIOBJ oldF = SelectObject(hdc, fontMuted);
-    SetTextColor(hdc, RGB(0x6A, 0x68, 0x75));
+    SetTextColor(hdc, th.textDim);
     DrawTextW(hdc, L"Click SHOT\nor Alt+S to\ncapture", -1, &hintRc, DT_CENTER | DT_WORDBREAK);
     SelectObject(hdc, oldF);
     DeleteObject(fontMuted);
@@ -3978,8 +4466,8 @@ static void DrawChrome(HDC hdc, int winW, int winH) {
 
   // Bottom-right corner resize grip indicator
   COLORREF gripCol = (g_resizing && g_resizeEdge == RESIZE_BOTTOMRIGHT)
-      ? RGB(0x60, 0xA5, 0xFA)
-      : ((g_lastResizeHover == RESIZE_BOTTOMRIGHT) ? RGB(0xA0, 0x9E, 0xAC) : RGB(0x6E, 0x6C, 0x78));
+      ? th.accent
+      : ((g_lastResizeHover == RESIZE_BOTTOMRIGHT) ? th.textMuted : th.textDim);
   HPEN gripPen = CreatePen(PS_SOLID, 1, gripCol);
   HGDIOBJ prevGripPen = SelectObject(hdc, gripPen);
   for (int d = 4; d <= 16; d += 4) {
@@ -4021,7 +4509,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
       if (!g_isMiniCircle.load() && g_browser && g_browser->GetHost()) {
         RECT rc;
         GetClientRect(hwnd, &rc);
-        AllocPage(SidebarLeft(rc.right - rc.left), rc.bottom - rc.top - kHeader);
+        AllocPage(PageWidth(rc.right - rc.left), rc.bottom - rc.top - kHeader);
         g_browser->GetHost()->WasResized();
       }
       InvalidateRect(hwnd, nullptr, FALSE);
@@ -4061,7 +4549,44 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
 
     case router::kChordToggle: Log("[chord] toggle"); DoToggle(); return 0;
     case router::kChordShot:   Log("[chord] screenshot"); ScreenshotNow(); return 0;
-    case router::kChordQuit:   Log("[chord] quit"); g_allowExit.store(true); DestroyWindow(hwnd); return 0;
+    case router::kChordQuit: {
+      Log("[chord] quit — syncing cookies before exit");
+      SignalCleanExit();
+      if (g_sb.IsSignedIn()) {
+        HANDLE hSyncEv = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+        cookiesync::UploadCookies(true, hSyncEv);
+        if (hSyncEv) {
+          WaitForSingleObject(hSyncEv, 4000);
+          CloseHandle(hSyncEv);
+        }
+      }
+      g_allowExit.store(true);
+      DestroyWindow(hwnd);
+      return 0;
+    }
+    case router::kChordRestart: {
+      Log("[chord] restart — syncing cookies and relaunching");
+      SignalCleanExit();
+      if (g_sb.IsSignedIn()) {
+        HANDLE hSyncEv = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+        cookiesync::UploadCookies(true, hSyncEv);
+        if (hSyncEv) {
+          WaitForSingleObject(hSyncEv, 4000);
+          CloseHandle(hSyncEv);
+        }
+      }
+      wchar_t exePath[MAX_PATH] = {};
+      GetModuleFileNameW(nullptr, exePath, MAX_PATH);
+      STARTUPINFOW si = { sizeof(si) };
+      PROCESS_INFORMATION pi = {};
+      if (CreateProcessW(exePath, nullptr, nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)) {
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
+      }
+      g_allowExit.store(true);
+      DestroyWindow(hwnd);
+      return 0;
+    }
     case router::kChordTypingToggle: {
       g_typingEnabled.store(!g_typingEnabled.load());
       Log("[chord] typing toggle -> %s", g_typingEnabled.load() ? "ON" : "OFF");
@@ -4096,6 +4621,11 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
     case router::kChordSiteBase + 6:
       Log("[chord] switch site idx=%d", (int)(msg - router::kChordSiteBase));
       SwitchToSite((int)(msg - router::kChordSiteBase));
+      return 0;
+
+    case kSyncDoneMsg:
+      InvalidateRect(hwnd, nullptr, FALSE);
+      ComposeAndPresent();
       return 0;
 
     case kCefWorkMsg:
@@ -4171,6 +4701,7 @@ static bool InitCef() {
   settings.log_severity = LOGSEVERITY_WARNING;
   settings.persist_session_cookies = true;
   CefString(&settings.user_agent) = L"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+  CefString(&settings.accept_language_list) = L"en-US,en";
 
   bool inited = CefInitialize(main_args, settings, app.get(), nullptr);
   if (!inited) {
@@ -4186,18 +4717,19 @@ static bool InitCef() {
 
   RECT rc;
   GetClientRect(g_hwnd, &rc);
-  AllocPage(SidebarLeft(rc.right - rc.left), rc.bottom - rc.top - kHeader);
+  AllocPage(PageWidth(rc.right - rc.left), rc.bottom - rc.top - kHeader);
 
   CefWindowInfo window_info;
   window_info.SetAsWindowless(g_hwnd);
 
   CefBrowserSettings browser_settings;
-  browser_settings.windowless_frame_rate = 60;
+  browser_settings.windowless_frame_rate = 30; // smooth + low CPU on 2GB RAM PCs
   browser_settings.background_color = CefColorSetARGB(255, 255, 255, 255);
 
   CefRefPtr<OverlayClient> client(new OverlayClient());
+  std::string initialUrl = g_sb.IsSignedIn() ? "about:blank" : g_url;
   bool ok = CefBrowserHost::CreateBrowser(window_info, client.get(),
-                                          CefString(g_url.c_str()),
+                                          CefString(initialUrl.c_str()),
                                           browser_settings, nullptr, nullptr);
   Log("[cef] CreateBrowser -> %d (subproc=%s)", (int)ok, SubprocessPath().c_str());
   return ok;
@@ -4221,6 +4753,41 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR, int nCmdShow) {
   int ac = (int)args.size();
   std::vector<char*> av; av.push_back(args[0].data());
   for (int i = 1; i < ac; ++i) av.push_back(args[i].data());
+
+  // Watchdog mode: zero-overhead monitor that re-opens quicksearch.exe if a
+  // third-party process forcibly closes it without SignalCleanExit().
+  std::string wdPidStr = GetArg(ac, av.data(), "--watchdog", "");
+  if (!wdPidStr.empty()) {
+    DWORD parentPid = (DWORD)atoi(wdPidStr.c_str());
+    if (parentPid > 0) {
+      HANDLE hParent = OpenProcess(SYNCHRONIZE, FALSE, parentPid);
+      if (hParent) {
+        char evName[64];
+        snprintf(evName, sizeof(evName), "Local\\VincenzoCleanExit_%lu", (unsigned long)parentPid);
+        HANDLE hClean = OpenEventA(SYNCHRONIZE, FALSE, evName);
+        if (hClean) {
+          HANDLE hs[2] = { hClean, hParent };
+          DWORD w = WaitForMultipleObjects(2, hs, FALSE, INFINITE);
+          CloseHandle(hClean);
+          CloseHandle(hParent);
+          if (w == WAIT_OBJECT_0 + 1) {
+            Sleep(350);
+            wchar_t exePath[MAX_PATH] = {};
+            GetModuleFileNameW(nullptr, exePath, MAX_PATH);
+            STARTUPINFOW si = { sizeof(si) };
+            PROCESS_INFORMATION pi = {};
+            if (CreateProcessW(exePath, nullptr, nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)) {
+              CloseHandle(pi.hThread);
+              CloseHandle(pi.hProcess);
+            }
+          }
+        } else {
+          CloseHandle(hParent);
+        }
+      }
+    }
+    return 0;
+  }
 
   router::SyncCapsLock();
 
@@ -4345,8 +4912,43 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR, int nCmdShow) {
   }
 
 
+  g_sb.Init(g_dataDir);
+  if (!HasArg(ac, av.data(), "--offline") && handoffEvent.empty()) {
+    authui::AuthResult ar = authui::ShowAuthDialog(hInst, &g_sb);
+    if (ar == authui::AUTH_CANCELLED) return 0;
+    if (ar == authui::AUTH_SIGNED_IN && g_sb.IsSignedIn()) {
+      std::string uid = g_sb.GetSession().userId;
+      std::string lastUidPath = g_dataDir + "\\last_user_id.txt";
+      std::string prevUid = sb::ReadFileStr(lastUidPath);
+      if (!prevUid.empty() && prevUid != uid) {
+        g_accountSwitched = true;
+        Log("[auth] switched account from %s to %s", prevUid.c_str(), uid.c_str());
+      }
+      sb::WriteFileStr(lastUidPath, uid);
+      Log("[auth] signed in as %s", g_sb.GetSession().email.c_str());
+    }
+  }
+
   Log("QuickSearch starting: %s (topmost=%d hidden=%d)", g_url.c_str(),
       (int)g_topmost, (int)g_startHidden);
+
+  if (handoffEvent.empty()) {
+    char evName[64];
+    snprintf(evName, sizeof(evName), "Local\\VincenzoCleanExit_%lu", (unsigned long)GetCurrentProcessId());
+    g_cleanExitEvent = CreateEventA(nullptr, TRUE, FALSE, evName);
+    if (g_cleanExitEvent) {
+      wchar_t exePath[MAX_PATH] = {};
+      GetModuleFileNameW(nullptr, exePath, MAX_PATH);
+      wchar_t cmdLine[MAX_PATH + 64] = {};
+      swprintf_s(cmdLine, L"\"%s\" --watchdog %lu", exePath, (unsigned long)GetCurrentProcessId());
+      STARTUPINFOW si = { sizeof(si) };
+      PROCESS_INFORMATION pi = {};
+      if (CreateProcessW(exePath, cmdLine, nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)) {
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
+      }
+    }
+  }
 
   if (!handoffEvent.empty()) handoff::Join(handoffEvent.c_str(), handoffParent, handoffWait);
 
@@ -4416,9 +5018,13 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR, int nCmdShow) {
   while (GetMessage(&msg, nullptr, 0, 0)) {
     TranslateMessage(&msg);
     DispatchMessage(&msg);
-    static DWORD lastHost = 0, lastTop = 0, lastWatch = 0;
+    static DWORD lastHost = 0, lastTop = 0, lastWatch = 0, lastSync = 0;
     DWORD now = GetTickCount();
     if (now - lastHost >= 1000) { lastHost = now;  host::Tick(); }
+    if (now - lastSync >= 120000) {
+      lastSync = now;
+      if (g_sb.IsSignedIn()) cookiesync::UploadCookies(false);
+    }
     if (now - lastTop >= 30) {
       lastTop = now;
       host::EnsureTopmost();

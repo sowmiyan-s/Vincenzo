@@ -27,7 +27,7 @@ REM Close running instances if any so binaries can be overwritten
 taskkill /f /im quicksearch.exe /im qshelper.exe >nul 2>nul
 
 set "CFLAGS=/nologo /utf-8 /std:c++20 /O2 /MT /DNDEBUG /DUNICODE /D_UNICODE /DWIN32_LEAN_AND_MEAN /DNOMINMAX /GR- /D_HAS_EXCEPTIONS=0 /wd4244 /wd4267 /wd4838 /I %CEF%"
-set "LIBS=%WRAPPER% %CEF%\Release\libcef.lib gdiplus.lib shlwapi.lib psapi.lib user32.lib gdi32.lib shell32.lib ole32.lib comctl32.lib ws2_32.lib rpcrt4.lib crypt32.lib wintrust.lib delayimp.lib"
+set "LIBS=%WRAPPER% %CEF%\Release\libcef.lib gdiplus.lib shlwapi.lib psapi.lib user32.lib gdi32.lib shell32.lib ole32.lib comctl32.lib ws2_32.lib rpcrt4.lib crypt32.lib wintrust.lib winhttp.lib bcrypt.lib delayimp.lib"
 
 cl %CFLAGS% src\subproc.cpp /Fe:portable\qshelper.exe /Fo:portable\obj\ /link %LIBS% /DELAYLOAD:libcef.dll /SUBSYSTEM:WINDOWS /PDBALTPATH:quicksearch.pdb
 if errorlevel 1 (

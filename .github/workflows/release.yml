@@ -14,6 +14,8 @@ on:
 jobs:
   build-and-release:
     runs-on: windows-latest
+    permissions:
+      contents: write
 
     steps:
       - name: Checkout private source
@@ -90,11 +92,10 @@ jobs:
           name: vincenzo-portable
           path: vincenzo-portable.zip
 
-      - name: Publish to public Vincenzo-Releases repo
+      - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          repository: sowmiyan-s/Vincenzo-Releases
           tag_name: ${{ github.event.inputs.tag || github.ref_name }}
           name: "Vincenzo ${{ github.event.inputs.tag || github.ref_name }}"
           files: vincenzo-portable.zip
-          token: ${{ secrets.RELEASES_TOKEN }}
+          token: ${{ secrets.GITHUB_TOKEN }}

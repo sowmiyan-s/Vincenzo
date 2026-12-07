@@ -20,3 +20,16 @@ portable/obj/
 # Secrets / local config
 src/supabase_secrets.h
 portable/supabase_config.json
+.env
+.env.*
+!.env.example
+
+# OS / Temp / Logs / Python
+.DS_Store
+Thumbs.db
+desktop.ini
+*.log
+*.tmp
+*_raw.mp3
+__pycache__/
+*.pyc

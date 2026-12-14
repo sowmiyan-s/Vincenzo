@@ -1,17 +1,18 @@
-# Vincenzo: creepy site
+# Vincenzo — 90s-style site
 
-Open `index.html` in a browser (double-click works; no server needed).
+A plain static site: HTML and CSS only. No JavaScript, no audio, no images.
+
+Open `index.html` in a browser (double-click works; no server needed). The CSS is embedded in the HTML file.
 
 ```
 index.html
-css/style.css
-js/main.js
-assets/  eyes.jpg  skull.jpg  watcher.jpg  girl.jpg  smile.png  child.jpg
 ```
 
-- Sound is synthesised in the browser (no audio files), including dark-room reverb, ambient events, keyring patrols, and PA intercom static. Toggle via the `SND` wall switch (bottom right) or after "Enter in the dark".
-- The `LGT` wall switch (bottom right) powers a failing fluorescent tube light with ballast buzz, starter flickers, and hidden wall markings—turn it off when the patrolling footsteps and keyring clinks approach.
-- Clicking empty dark space, scrolling fast, copying text, or switching tabs triggers interactive surprises.
-- Fonts (IM Fell English, Rock Salt) load from Google Fonts. Offline it falls back to Georgia.
-- To swap a picture, replace the file in `assets/` and keep the name.
-- Hidden message: `strings assets/watcher.jpg | tail -3`.
+- Old-school 90s styling: silver page, Times New Roman, table layout, navy banner, beveled buttons, `<hr>` rules, and blue/purple links.
+- Milestones & Honors is a 90s table timeline: gray/silver cells, a black grid, Times New Roman titles, Courier New labels, and numbered rows.
+- No flexbox, CSS grid, box shadows, or webfonts are used in that section; it relies on table markup and legacy `<font>` tags.
+- No filler content: no marquee, visitor counter, "best viewed" badges, or blinking "NEW!" tag.
+- The old horror assets and audio files were removed; the site is intentionally image- and sound-free.
+- Download and source links point to the GitHub releases for Vincenzo.
+- No external fonts are used, so the page works offline.
+- Sections: About, Features, Keyboard shortcuts, Milestones & Honors, Under the hood, Download.

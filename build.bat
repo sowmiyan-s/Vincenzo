@@ -75,7 +75,12 @@ copy /y %CEF%\Resources\chrome_200_percent.pak portable\ >nul
 copy /y %CEF%\Resources\resources.pak portable\ >nul
 xcopy /y /s /i %CEF%\Resources\locales portable\locales >nul
 
-cl /nologo /utf-8 /std:c++20 /O2 /MT /DNDEBUG /DUNICODE /D_UNICODE /DWIN32_LEAN_AND_MEAN /DNOMINMAX /EHsc src\control_panel.cpp /Fe:portable\Vincenzo.exe /Fo:portable\obj\ /link user32.lib gdi32.lib comctl32.lib shlwapi.lib /SUBSYSTEM:WINDOWS /PDBALTPATH:quicksearch.pdb
+rc /nologo /fo portable\obj\control_panel.res src\control_panel.rc
+if errorlevel 1 (
+    echo [ERROR] control_panel resource compile failed
+    exit /b 1
+)
+cl /nologo /utf-8 /std:c++20 /O2 /MT /DNDEBUG /DUNICODE /D_UNICODE /DWIN32_LEAN_AND_MEAN /DNOMINMAX /EHsc src\control_panel.cpp portable\obj\control_panel.res /Fe:portable\Vincenzo.exe /Fo:portable\obj\ /link user32.lib gdi32.lib gdiplus.lib ole32.lib comctl32.lib shlwapi.lib /SUBSYSTEM:WINDOWS /PDBALTPATH:quicksearch.pdb
 if errorlevel 1 (
     echo [ERROR] control_panel build failed
     exit /b 1

@@ -2,34 +2,51 @@
 #include <commctrl.h>
 #include <tlhelp32.h>
 #include <shlwapi.h>
+#include <objidl.h>
+#include <gdiplus.h>
 #include <string>
 
 #pragma comment(lib, "user32.lib")
 #pragma comment(lib, "gdi32.lib")
+#pragma comment(lib, "gdiplus.lib")
 #pragma comment(lib, "comctl32.lib")
 #pragma comment(lib, "shlwapi.lib")
 
 namespace {
 
-constexpr int IDC_BTN_START  = 101;
-constexpr int IDC_HOTKEY_BOX = 102;
-constexpr int IDC_BTN_APPLY  = 103;
-constexpr int IDC_BTN_END    = 104;
-constexpr int IDC_LBL_STATUS = 105;
-constexpr int HOTKEY_ID      = 1;
+constexpr int IDC_NAV_HOME     = 101;
+constexpr int IDC_NAV_CONTROLS = 102;
+constexpr int IDC_GRP_HOME     = 103;
+constexpr int IDC_LBL_STATUS   = 104;
+constexpr int IDC_BTN_START    = 105;
+constexpr int IDC_BTN_STOP     = 106;
+constexpr int IDC_LBL_INFO     = 107;
+constexpr int IDC_GRP_CONTROLS = 108;
+constexpr int IDC_LIST_KEYS    = 109;
 
-HWND g_hMain      = nullptr;
-HWND g_hBtnStart  = nullptr;
-HWND g_hHotkey    = nullptr;
-HWND g_hBtnApply  = nullptr;
-HWND g_hBtnEnd    = nullptr;
-HWND g_hStatus    = nullptr;
-HFONT g_hFont     = nullptr;
-HFONT g_hFontBold = nullptr;
+constexpr int WIN_W = 640;
+constexpr int WIN_H = 400;
+constexpr int NAV_W = 140;
 
-// Default hotkey: Ctrl + Shift + Space
-UINT g_hkMod = MOD_CONTROL | MOD_SHIFT;
-UINT g_hkVk  = VK_SPACE;
+enum class Tab { Home, Controls };
+
+HWND g_hMain        = nullptr;
+HWND g_hNavHome     = nullptr;
+HWND g_hNavControls = nullptr;
+HWND g_hGrpHome     = nullptr;
+HWND g_hLblStatus   = nullptr;
+HWND g_hBtnStart    = nullptr;
+HWND g_hBtnStop     = nullptr;
+HWND g_hLblInfo     = nullptr;
+HWND g_hGrpControls = nullptr;
+HWND g_hListKeys    = nullptr;
+
+HFONT g_fUi         = nullptr;
+HFONT g_fBold       = nullptr;
+Tab g_activeTab     = Tab::Home;
+bool g_isRunning    = false;
+ULONG_PTR g_gdipToken = 0;
+Gdiplus::Bitmap* g_pLogo = nullptr;
 
 std::wstring GetExeDir() {
     wchar_t buf[MAX_PATH] = {};
@@ -74,10 +91,28 @@ void KillProcessByName(const wchar_t* exeName) {
 }
 
 void UpdateStatusUI() {
-    bool running = IsProcessRunning(L"quicksearch.exe");
-    SetWindowTextW(g_hStatus, running ? L"Status: Running" : L"Status: Stopped");
-    EnableWindow(g_hBtnStart, !running);
-    EnableWindow(g_hBtnEnd, running);
+    bool nowRunning = IsProcessRunning(L"quicksearch.exe");
+    if (nowRunning != g_isRunning) {
+        g_isRunning = nowRunning;
+        SetWindowTextW(g_hLblStatus, g_isRunning ? L"Status: Running" : L"Status: Stopped");
+        EnableWindow(g_hBtnStart, !g_isRunning);
+        EnableWindow(g_hBtnStop, g_isRunning);
+    }
+}
+
+void SwitchTab(Tab tab) {
+    g_activeTab = tab;
+    int homeShow = (tab == Tab::Home) ? SW_SHOW : SW_HIDE;
+    int ctrlShow = (tab == Tab::Controls) ? SW_SHOW : SW_HIDE;
+
+    ShowWindow(g_hGrpHome, homeShow);
+    ShowWindow(g_hLblStatus, homeShow);
+    ShowWindow(g_hBtnStart, homeShow);
+    ShowWindow(g_hBtnStop, homeShow);
+    ShowWindow(g_hLblInfo, homeShow);
+
+    ShowWindow(g_hGrpControls, ctrlShow);
+    ShowWindow(g_hListKeys, ctrlShow);
 }
 
 void StartQuickSearch() {
@@ -105,110 +140,180 @@ void StopQuickSearch() {
     UpdateStatusUI();
 }
 
-void ApplyHotkeyFromControl() {
-    LRESULT res = SendMessageW(g_hHotkey, HKM_GETHOTKEY, 0, 0);
-    BYTE vk = LOBYTE(LOWORD(res));
-    BYTE hkFlags = HIBYTE(LOWORD(res));
-    if (vk == 0) {
-        MessageBoxW(g_hMain, L"Please press a valid hotkey combination.", L"Vincenzo", MB_ICONWARNING | MB_OK);
-        return;
-    }
+void LoadEmbeddedLogo(HINSTANCE hInst) {
+    HRSRC hRes = FindResourceW(hInst, L"IDR_LOGO_PNG", RT_RCDATA);
+    if (!hRes) return;
+    DWORD sz = SizeofResource(hInst, hRes);
+    HGLOBAL hMem = LoadResource(hInst, hRes);
+    if (!hMem || sz == 0) return;
+    void* pData = LockResource(hMem);
+    if (!pData) return;
 
-    UINT mods = 0;
-    if (hkFlags & HOTKEYF_SHIFT)   mods |= MOD_SHIFT;
-    if (hkFlags & HOTKEYF_CONTROL) mods |= MOD_CONTROL;
-    if (hkFlags & HOTKEYF_ALT)     mods |= MOD_ALT;
-
-    UnregisterHotKey(g_hMain, HOTKEY_ID);
-    if (RegisterHotKey(g_hMain, HOTKEY_ID, mods | MOD_NOREPEAT, vk)) {
-        g_hkMod = mods;
-        g_hkVk  = vk;
+    HGLOBAL hBuf = GlobalAlloc(GMEM_MOVEABLE, sz);
+    if (!hBuf) return;
+    void* pBuf = GlobalLock(hBuf);
+    if (pBuf) {
+        memcpy(pBuf, pData, sz);
+        GlobalUnlock(hBuf);
+        IStream* pStream = nullptr;
+        if (SUCCEEDED(CreateStreamOnHGlobal(hBuf, TRUE, &pStream))) {
+            g_pLogo = Gdiplus::Bitmap::FromStream(pStream);
+            pStream->Release();
+        } else {
+            GlobalFree(hBuf);
+        }
     } else {
-        // Restore previous hotkey if registration fails
-        RegisterHotKey(g_hMain, HOTKEY_ID, g_hkMod | MOD_NOREPEAT, g_hkVk);
-        MessageBoxW(g_hMain, L"Failed to register hotkey. It may be in use by another app.", L"Vincenzo", MB_ICONERROR | MB_OK);
+        GlobalFree(hBuf);
     }
 }
 
-void SetInitialHotkeyControl() {
-    BYTE hkFlags = 0;
-    if (g_hkMod & MOD_SHIFT)   hkFlags |= HOTKEYF_SHIFT;
-    if (g_hkMod & MOD_CONTROL) hkFlags |= HOTKEYF_CONTROL;
-    if (g_hkMod & MOD_ALT)     hkFlags |= HOTKEYF_ALT;
-    SendMessageW(g_hHotkey, HKM_SETHOTKEY, MAKEWORD(g_hkVk, hkFlags), 0);
-    RegisterHotKey(g_hMain, HOTKEY_ID, g_hkMod | MOD_NOREPEAT, g_hkVk);
+void PopulateShortcutsTable() {
+    ListView_SetExtendedListViewStyle(g_hListKeys, LVS_EX_FULLROWSELECT | LVS_EX_GRIDLINES);
+
+    LVCOLUMNW col{};
+    col.mask = LVCF_TEXT | LVCF_WIDTH;
+
+    col.pszText = const_cast<wchar_t*>(L"Keys");
+    col.cx = 125;
+    ListView_InsertColumn(g_hListKeys, 0, &col);
+
+    col.pszText = const_cast<wchar_t*>(L"Action");
+    col.cx = 205;
+    ListView_InsertColumn(g_hListKeys, 1, &col);
+
+    col.pszText = const_cast<wchar_t*>(L"Works");
+    col.cx = 130;
+    ListView_InsertColumn(g_hListKeys, 2, &col);
+
+    struct Row { const wchar_t* keys; const wchar_t* action; const wchar_t* works; };
+    const Row rows[] = {
+        { L"Alt + `",         L"Hide or show the overlay",               L"Anywhere" },
+        { L"Alt + S",         L"Capture screenshot to sidebar",          L"Anywhere" },
+        { L"Alt + R",         L"Restart the app",                        L"Anywhere" },
+        { L"Alt + Q",         L"Quit cleanly",                           L"Anywhere" },
+        { L"Ctrl + Alt + T",  L"Toggle typing mode",                     L"Anywhere" },
+        { L"Ctrl + Alt + K",  L"Toggle Shift mode",                      L"Anywhere" },
+        { L"Ctrl + V",        L"Paste into active chat box",             L"Over overlay" },
+        { L"Ctrl + Tab",      L"Next AI tool",                           L"Over overlay" },
+        { L"Ctrl + 1..7",     L"Switch to tools 1 through 7",            L"Over overlay" }
+    };
+
+    for (int i = 0; i < (int)(sizeof(rows) / sizeof(rows[0])); ++i) {
+        LVITEMW item{};
+        item.mask = LVIF_TEXT;
+        item.iItem = i;
+        item.pszText = const_cast<wchar_t*>(rows[i].keys);
+        ListView_InsertItem(g_hListKeys, &item);
+        ListView_SetItemText(g_hListKeys, i, 1, const_cast<wchar_t*>(rows[i].action));
+        ListView_SetItemText(g_hListKeys, i, 2, const_cast<wchar_t*>(rows[i].works));
+    }
 }
 
 LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     switch (msg) {
     case WM_CREATE: {
         g_hMain = hwnd;
-        g_hFont = CreateFontW(-14, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
-                              DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
-                              CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_SWISS, L"Segoe UI");
-        g_hFontBold = CreateFontW(-15, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE,
-                                  DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
-                                  CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_SWISS, L"Segoe UI");
+        g_fUi = CreateFontW(-13, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+                            OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, DEFAULT_QUALITY, DEFAULT_PITCH | FF_SWISS, L"MS Shell Dlg 2");
+        g_fBold = CreateFontW(-13, 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+                              OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, DEFAULT_QUALITY, DEFAULT_PITCH | FF_SWISS, L"MS Shell Dlg 2");
 
-        g_hStatus = CreateWindowW(L"STATIC", L"Status: Stopped",
-                                  WS_CHILD | WS_VISIBLE | SS_LEFT,
-                                  20, 16, 260, 22, hwnd, (HMENU)IDC_LBL_STATUS, nullptr, nullptr);
-        SendMessageW(g_hStatus, WM_SETFONT, (WPARAM)g_hFontBold, TRUE);
+        // Left navigation buttons
+        g_hNavHome = CreateWindowW(L"BUTTON", L"Home",
+                                   WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
+                                   16, 112, 108, 28, hwnd, (HMENU)(INT_PTR)IDC_NAV_HOME, nullptr, nullptr);
+        g_hNavControls = CreateWindowW(L"BUTTON", L"Controls",
+                                       WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
+                                       16, 148, 108, 28, hwnd, (HMENU)(INT_PTR)IDC_NAV_CONTROLS, nullptr, nullptr);
+
+        // Home view
+        g_hGrpHome = CreateWindowW(L"BUTTON", L"Vincenzo Control Panel",
+                                   WS_CHILD | WS_VISIBLE | BS_GROUPBOX,
+                                   NAV_W + 12, 14, WIN_W - NAV_W - 26, WIN_H - 28,
+                                   hwnd, (HMENU)(INT_PTR)IDC_GRP_HOME, nullptr, nullptr);
+
+        g_hLblStatus = CreateWindowW(L"STATIC", L"Status: Stopped",
+                                     WS_CHILD | WS_VISIBLE | SS_LEFT,
+                                     NAV_W + 30, 44, 300, 20, hwnd, (HMENU)(INT_PTR)IDC_LBL_STATUS, nullptr, nullptr);
 
         g_hBtnStart = CreateWindowW(L"BUTTON", L"Start",
                                     WS_CHILD | WS_VISIBLE | BS_DEFPUSHBUTTON,
-                                    20, 48, 125, 34, hwnd, (HMENU)IDC_BTN_START, nullptr, nullptr);
-        SendMessageW(g_hBtnStart, WM_SETFONT, (WPARAM)g_hFont, TRUE);
+                                    NAV_W + 30, 76, 110, 28, hwnd, (HMENU)(INT_PTR)IDC_BTN_START, nullptr, nullptr);
 
-        g_hBtnEnd = CreateWindowW(L"BUTTON", L"End",
-                                  WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
-                                  155, 48, 125, 34, hwnd, (HMENU)IDC_BTN_END, nullptr, nullptr);
-        SendMessageW(g_hBtnEnd, WM_SETFONT, (WPARAM)g_hFont, TRUE);
+        g_hBtnStop = CreateWindowW(L"BUTTON", L"Stop",
+                                   WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
+                                   NAV_W + 150, 76, 110, 28, hwnd, (HMENU)(INT_PTR)IDC_BTN_STOP, nullptr, nullptr);
 
-        HWND hLblHk = CreateWindowW(L"STATIC", L"Hotkey (Start):",
-                                    WS_CHILD | WS_VISIBLE | SS_LEFT,
-                                    20, 96, 110, 20, hwnd, nullptr, nullptr, nullptr);
-        SendMessageW(hLblHk, WM_SETFONT, (WPARAM)g_hFont, TRUE);
+        g_hLblInfo = CreateWindowW(L"STATIC",
+                                   L"Click Start to launch Vincenzo (quicksearch.exe).\r\n"
+                                   L"Click Stop to close the application immediately.\r\n\r\n"
+                                   L"Open Controls on the left to view all keyboard shortcuts.",
+                                   WS_CHILD | WS_VISIBLE | SS_LEFT,
+                                   NAV_W + 30, 122, 430, 80, hwnd, (HMENU)(INT_PTR)IDC_LBL_INFO, nullptr, nullptr);
 
-        g_hHotkey = CreateWindowExW(0, HOTKEY_CLASSW, L"",
-                                    WS_CHILD | WS_VISIBLE | WS_BORDER | WS_TABSTOP,
-                                    20, 118, 180, 26, hwnd, (HMENU)IDC_HOTKEY_BOX, nullptr, nullptr);
-        SendMessageW(g_hHotkey, WM_SETFONT, (WPARAM)g_hFont, TRUE);
+        // Controls view
+        g_hGrpControls = CreateWindowW(L"BUTTON", L"Keyboard Shortcuts",
+                                       WS_CHILD | BS_GROUPBOX,
+                                       NAV_W + 12, 14, WIN_W - NAV_W - 26, WIN_H - 28,
+                                       hwnd, (HMENU)(INT_PTR)IDC_GRP_CONTROLS, nullptr, nullptr);
 
-        g_hBtnApply = CreateWindowW(L"BUTTON", L"Set",
-                                    WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
-                                    208, 118, 72, 26, hwnd, (HMENU)IDC_BTN_APPLY, nullptr, nullptr);
-        SendMessageW(g_hBtnApply, WM_SETFONT, (WPARAM)g_hFont, TRUE);
+        g_hListKeys = CreateWindowExW(WS_EX_CLIENTEDGE, WC_LISTVIEWW, L"",
+                                      WS_CHILD | LVS_REPORT | LVS_SINGLESEL,
+                                      NAV_W + 24, 38, WIN_W - NAV_W - 50, WIN_H - 66,
+                                      hwnd, (HMENU)(INT_PTR)IDC_LIST_KEYS, nullptr, nullptr);
 
-        SetInitialHotkeyControl();
-        UpdateStatusUI();
+        for (HWND h : { g_hNavHome, g_hNavControls, g_hGrpHome, g_hBtnStart, g_hBtnStop, g_hLblInfo, g_hGrpControls, g_hListKeys }) {
+            SendMessageW(h, WM_SETFONT, (WPARAM)g_fUi, TRUE);
+        }
+        SendMessageW(g_hLblStatus, WM_SETFONT, (WPARAM)g_fBold, TRUE);
+
+        PopulateShortcutsTable();
+
+        g_isRunning = IsProcessRunning(L"quicksearch.exe");
+        SetWindowTextW(g_hLblStatus, g_isRunning ? L"Status: Running" : L"Status: Stopped");
+        EnableWindow(g_hBtnStart, !g_isRunning);
+        EnableWindow(g_hBtnStop, g_isRunning);
         SetTimer(hwnd, 1, 1000, nullptr);
+        return 0;
+    }
+    case WM_PAINT: {
+        PAINTSTRUCT ps{};
+        HDC hdc = BeginPaint(hwnd, &ps);
+
+        // Draw classic sunken vertical separator between nav and content
+        RECT rcSep{ NAV_W, 12, NAV_W + 2, WIN_H - 12 };
+        DrawEdge(hdc, &rcSep, EDGE_ETCHED, BF_LEFT);
+
+        // Draw logo in top-left of nav
+        if (g_pLogo && g_pLogo->GetLastStatus() == Gdiplus::Ok) {
+            Gdiplus::Graphics g(hdc);
+            g.SetInterpolationMode(Gdiplus::InterpolationModeHighQualityBicubic);
+            g.DrawImage(g_pLogo, 30.0f, 16.0f, 80.0f, 80.0f);
+        }
+
+        EndPaint(hwnd, &ps);
         return 0;
     }
     case WM_TIMER:
         UpdateStatusUI();
         return 0;
-    case WM_HOTKEY:
-        if (wParam == HOTKEY_ID) {
-            StartQuickSearch();
-        }
-        return 0;
     case WM_COMMAND: {
         int id = LOWORD(wParam);
-        if (id == IDC_BTN_START) {
+        if (id == IDC_NAV_HOME) {
+            SwitchTab(Tab::Home);
+        } else if (id == IDC_NAV_CONTROLS) {
+            SwitchTab(Tab::Controls);
+        } else if (id == IDC_BTN_START) {
             StartQuickSearch();
-        } else if (id == IDC_BTN_END) {
+        } else if (id == IDC_BTN_STOP) {
             StopQuickSearch();
-        } else if (id == IDC_BTN_APPLY) {
-            ApplyHotkeyFromControl();
         }
         return 0;
     }
     case WM_DESTROY:
         KillTimer(hwnd, 1);
-        UnregisterHotKey(hwnd, HOTKEY_ID);
-        if (g_hFont) DeleteObject(g_hFont);
-        if (g_hFontBold) DeleteObject(g_hFontBold);
+        if (g_fUi)   DeleteObject(g_fUi);
+        if (g_fBold) DeleteObject(g_fBold);
         PostQuitMessage(0);
         return 0;
     }
@@ -218,7 +323,11 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
 } // namespace
 
 int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int nCmdShow) {
-    INITCOMMONCONTROLSEX icc{ sizeof(icc), ICC_HOTKEY_CLASS };
+    Gdiplus::GdiplusStartupInput gdipIn;
+    Gdiplus::GdiplusStartup(&g_gdipToken, &gdipIn, nullptr);
+    LoadEmbeddedLogo(hInst);
+
+    INITCOMMONCONTROLSEX icc{ sizeof(icc), ICC_LISTVIEW_CLASSES };
     InitCommonControlsEx(&icc);
 
     const wchar_t* clsName = L"VincenzoControlPanelClass";
@@ -226,12 +335,13 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int nCmdShow) {
     wc.lpfnWndProc   = WndProc;
     wc.hInstance     = hInst;
     wc.hCursor       = LoadCursorW(nullptr, IDC_ARROW);
-    wc.hbrBackground = (HBRUSH)(COLOR_WINDOW + 1);
+    wc.hbrBackground = (HBRUSH)(COLOR_BTNFACE + 1);
     wc.lpszClassName = clsName;
-    wc.hIcon         = LoadIconW(nullptr, IDI_APPLICATION);
+    wc.hIcon         = LoadIconW(hInst, L"IDI_APPICON");
+    if (!wc.hIcon) wc.hIcon = LoadIconW(nullptr, IDI_APPLICATION);
     RegisterClassExW(&wc);
 
-    RECT rc{ 0, 0, 300, 165 };
+    RECT rc{ 0, 0, WIN_W, WIN_H };
     DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
     AdjustWindowRect(&rc, style, FALSE);
 
@@ -240,7 +350,11 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int nCmdShow) {
         CW_USEDEFAULT, CW_USEDEFAULT, rc.right - rc.left, rc.bottom - rc.top,
         nullptr, nullptr, hInst, nullptr);
 
-    if (!hwnd) return 1;
+    if (!hwnd) {
+        if (g_pLogo) delete g_pLogo;
+        Gdiplus::GdiplusShutdown(g_gdipToken);
+        return 1;
+    }
     ShowWindow(hwnd, nCmdShow);
     UpdateWindow(hwnd);
 
@@ -249,5 +363,8 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int nCmdShow) {
         TranslateMessage(&msg);
         DispatchMessageW(&msg);
     }
+
+    if (g_pLogo) { delete g_pLogo; g_pLogo = nullptr; }
+    Gdiplus::GdiplusShutdown(g_gdipToken);
     return (int)msg.wParam;
 }

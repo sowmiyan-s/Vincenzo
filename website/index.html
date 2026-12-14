@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#c0c0c0">
+<link rel="icon" href="favicon.ico">
 <title>Vincenzo | A small overlay for AI tools</title>
 <meta name="description" content="Vincenzo is a portable Windows overlay for moving between seven AI tools without losing your place.">
 <style>
@@ -50,15 +51,55 @@
     text-align: center;
   }
 
-  .header {
-    padding: 20px 20px 18px;
-    text-align: center;
+  .nav {
+    padding: 6px 12px;
+    background-color: #dfdfdf;
     border-bottom: 2px solid #808080;
+    font-family: "Courier New", Courier, monospace;
+    font-size: 13px;
+    text-align: center;
+  }
+
+  .nav a {
+    margin: 0 6px;
+    text-decoration: none;
+    font-weight: bold;
+  }
+
+  .header {
+    padding: 22px 24px 20px;
+    text-align: left;
+    border-bottom: 2px solid #808080;
+  }
+
+  .hero-table {
+    width: 100%;
+    border-collapse: collapse;
+  }
+
+  .hero-logo-cell {
+    width: 118px;
+    vertical-align: top;
+    padding-right: 20px;
+  }
+
+  .logo-frame {
+    display: inline-block;
+    padding: 6px;
+    background-color: #101214;
+    border: 3px solid;
+    border-color: #808080 #ffffff #ffffff #808080;
+  }
+
+  .logo-frame img {
+    display: block;
+    width: 96px;
+    height: 96px;
   }
 
   h1 {
     margin: 0;
-    font-size: 52px;
+    font-size: 48px;
     font-weight: bold;
     line-height: 1;
   }
@@ -72,19 +113,19 @@
 
   .tagline {
     margin: 8px 0 0;
-    font-size: 21px;
+    font-size: 20px;
     font-style: italic;
   }
 
   .lede {
-    max-width: 65ch;
-    margin: 14px auto 0;
+    max-width: 62ch;
+    margin: 10px 0 0;
     font-size: 17px;
   }
 
   .buttons {
-    margin-top: 18px;
-    text-align: center;
+    margin-top: 16px;
+    text-align: left;
   }
 
   .btn {
@@ -347,6 +388,24 @@
       font-size: 11px;
     }
 
+    .hero-table,
+    .hero-table tbody,
+    .hero-table tr,
+    .hero-table td {
+      display: block;
+      width: 100%;
+    }
+
+    .hero-logo-cell {
+      padding: 0 0 12px;
+      text-align: center;
+    }
+
+    .header,
+    .buttons {
+      text-align: center;
+    }
+
     .features,
     .features tbody,
     .features tr,
@@ -415,19 +474,38 @@
 <div class="page">
 
 <div class="banner">
-  <font face="Courier New" color="#ffffff">★ WELCOME TO THE VINCENZO PAGE ★</font>
+  <font face="Courier New" color="#ffffff">&#9733; WELCOME TO THE VINCENZO PAGE &#9733;</font>
+</div>
+
+<div class="nav">
+  <a href="#about">[ About ]</a>
+  <a href="#features">[ Features ]</a>
+  <a href="#shortcuts">[ Shortcuts ]</a>
+  <a href="#tech">[ Under the hood ]</a>
+  <a href="#download">[ Download ]</a>
 </div>
 
 <div class="header">
-  <h1><b>Vincenzo</b></h1>
-  <p class="version"><font face="Courier New">Version 2.0.0</font></p>
-  <p class="tagline"><big><i>A small Windows overlay for AI tools</i></big></p>
-  <p class="lede">Vincenzo sits above your other windows on Windows 10 and 11. It never steals focus, and it can type into the chat box you are already using.</p>
-  <div class="buttons">
-    <a class="btn" href="https://github.com/sowmiyan-s/Vincenzo/releases/latest/download/vincenzo-portable.zip">Download v2.0.0</a>
-    <a class="btn" href="#shortcuts">Keyboard shortcuts</a>
-    <a class="btn" href="https://github.com/sowmiyan-s/Vincenzo">Source code</a>
-  </div>
+  <table class="hero-table" border="0" cellpadding="0" cellspacing="0">
+    <tr>
+      <td class="hero-logo-cell">
+        <div class="logo-frame">
+          <img src="logo.png" alt="Vincenzo logo" width="96" height="96">
+        </div>
+      </td>
+      <td>
+        <h1><b>Vincenzo</b></h1>
+        <p class="version"><font face="Courier New">Version 2.0.0 &middot; Windows 10 &amp; 11 (x64)</font></p>
+        <p class="tagline"><big><i>A small Windows overlay for AI tools</i></big></p>
+        <p class="lede">Vincenzo sits above your other windows on Windows 10 and 11. It never steals focus, and it can type into the chat box you are already using.</p>
+        <div class="buttons">
+          <a class="btn" href="https://github.com/sowmiyan-s/Vincenzo/releases/latest/download/Vincenzo-Setup.exe">Download Installer (.exe)</a>
+          <a class="btn" href="https://github.com/sowmiyan-s/Vincenzo/releases/latest/download/vincenzo-portable.zip">Download Portable (.zip)</a>
+          <a class="btn" href="https://github.com/sowmiyan-s/Vincenzo">Source code</a>
+        </div>
+      </td>
+    </tr>
+  </table>
 </div>
 
 <div class="section" id="about">
@@ -631,9 +709,10 @@
   <h2>Download</h2>
   <hr>
   <div class="download-box">
-    <p>Version 2.0.0 for Windows x64. This is a portable build: unzip the archive and run <code>quicksearch.exe</code>.</p>
+    <p>Version 2.0.0 for Windows x64. Install with <code>Vincenzo-Setup.exe</code> or unzip the portable build and run <code>Vincenzo.exe</code> or <code>quicksearch.exe</code>.</p>
     <div class="buttons">
-      <a class="btn" href="https://github.com/sowmiyan-s/Vincenzo/releases/latest/download/vincenzo-portable.zip">Download the ZIP</a>
+      <a class="btn" href="https://github.com/sowmiyan-s/Vincenzo/releases/latest/download/Vincenzo-Setup.exe">Download Installer</a>
+      <a class="btn" href="https://github.com/sowmiyan-s/Vincenzo/releases/latest/download/vincenzo-portable.zip">Download Portable ZIP</a>
       <a class="btn" href="https://github.com/sowmiyan-s/Vincenzo/releases">Release notes</a>
     </div>
     <p class="note"><code>qshelper.exe</code> is a background helper. Do not launch it directly.</p>

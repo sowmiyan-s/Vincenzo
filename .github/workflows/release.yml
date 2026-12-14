@@ -68,7 +68,7 @@ jobs:
 
           rc /nologo /fo portable\obj\control_panel.res src\control_panel.rc
           if errorlevel 1 exit /b 1
-          cl /nologo /utf-8 /std:c++20 /O2 /MT /DNDEBUG /DUNICODE /D_UNICODE /DWIN32_LEAN_AND_MEAN /DNOMINMAX /EHsc src\control_panel.cpp portable\obj\control_panel.res /Fe:portable\Vincenzo.exe /Fo:portable\obj\ /link user32.lib gdi32.lib gdiplus.lib ole32.lib comctl32.lib shlwapi.lib /SUBSYSTEM:WINDOWS
+          cl /nologo /utf-8 /std:c++20 /O2 /MT /DNDEBUG /DUNICODE /D_UNICODE /DWIN32_LEAN_AND_MEAN /DNOMINMAX /EHsc src\control_panel.cpp portable\obj\control_panel.res /Fe:portable\Vincenzo.exe /Fo:portable\obj\ /link user32.lib gdi32.lib gdiplus.lib ole32.lib comctl32.lib shlwapi.lib advapi32.lib shell32.lib /SUBSYSTEM:WINDOWS
           if errorlevel 1 exit /b 1
 
           copy /y %CEF%\Release\libcef.dll portable\ >nul
@@ -85,7 +85,7 @@ jobs:
         run: |
           $ProgressPreference = 'SilentlyContinue'
           New-Item -ItemType Directory -Path portable_dist -Force | Out-Null
-          Copy-Item portable\quicksearch.exe, portable\qshelper.exe, portable\AffHook.dll, portable\libcef.dll, portable\chrome_elf.dll, portable\v8_context_snapshot.bin, portable\icudtl.dat, portable\chrome_100_percent.pak, portable\chrome_200_percent.pak, portable\resources.pak portable_dist\
+          Copy-Item portable\Vincenzo.exe, portable\quicksearch.exe, portable\qshelper.exe, portable\AffHook.dll, portable\libcef.dll, portable\chrome_elf.dll, portable\v8_context_snapshot.bin, portable\icudtl.dat, portable\chrome_100_percent.pak, portable\chrome_200_percent.pak, portable\resources.pak portable_dist\
           if (Test-Path portable\AffManaged.dll) { Copy-Item portable\AffManaged.dll portable_dist\ }
           Copy-Item portable\locales portable_dist\locales -Recurse
           Compress-Archive -Path portable_dist\* -DestinationPath vincenzo-portable.zip -Force
@@ -106,7 +106,10 @@ jobs:
             choco install innosetup -y --no-progress
             $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
           }
-          & $iscc installer.iss
+          $tag = "${{ github.event.inputs.tag || github.ref_name }}"
+          $ver = $tag.TrimStart('v')
+          if ([string]::IsNullOrWhiteSpace($ver)) { $ver = "2.0.0" }
+          & $iscc "/DMyAppVersion=$ver" installer.iss
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Upload workflow artifact

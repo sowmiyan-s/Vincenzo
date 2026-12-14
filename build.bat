@@ -80,7 +80,7 @@ if errorlevel 1 (
     echo [ERROR] control_panel resource compile failed
     exit /b 1
 )
-cl /nologo /utf-8 /std:c++20 /O2 /MT /DNDEBUG /DUNICODE /D_UNICODE /DWIN32_LEAN_AND_MEAN /DNOMINMAX /EHsc src\control_panel.cpp portable\obj\control_panel.res /Fe:portable\Vincenzo.exe /Fo:portable\obj\ /link user32.lib gdi32.lib gdiplus.lib ole32.lib comctl32.lib shlwapi.lib /SUBSYSTEM:WINDOWS /PDBALTPATH:quicksearch.pdb
+cl /nologo /utf-8 /std:c++20 /O2 /MT /DNDEBUG /DUNICODE /D_UNICODE /DWIN32_LEAN_AND_MEAN /DNOMINMAX /EHsc src\control_panel.cpp portable\obj\control_panel.res /Fe:portable\Vincenzo.exe /Fo:portable\obj\ /link user32.lib gdi32.lib gdiplus.lib ole32.lib comctl32.lib shlwapi.lib advapi32.lib shell32.lib /SUBSYSTEM:WINDOWS /PDBALTPATH:quicksearch.pdb
 if errorlevel 1 (
     echo [ERROR] control_panel build failed
     exit /b 1

@@ -13,6 +13,7 @@ if errorlevel 1 (
 if exist portable_dist rmdir /s /q portable_dist
 mkdir portable_dist
 
+copy /y portable\Vincenzo.exe portable_dist\ >nul
 copy /y portable\quicksearch.exe portable_dist\ >nul
 copy /y portable\qshelper.exe portable_dist\ >nul
 copy /y portable\AffHook.dll portable_dist\ >nul

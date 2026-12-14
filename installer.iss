@@ -38,6 +38,7 @@ Source: "portable\icudtl.dat"; DestDir: "{app}"; Flags: ignoreversion
 Source: "portable\chrome_100_percent.pak"; DestDir: "{app}"; Flags: ignoreversion
 Source: "portable\chrome_200_percent.pak"; DestDir: "{app}"; Flags: ignoreversion
 Source: "portable\resources.pak"; DestDir: "{app}"; Flags: ignoreversion
+Source: "portable\supabase_config.json"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
 Source: "portable\locales\*"; DestDir: "{app}\locales"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]

@@ -24,6 +24,7 @@ copy /y portable\icudtl.dat portable_dist\ >nul
 copy /y portable\chrome_100_percent.pak portable_dist\ >nul
 copy /y portable\chrome_200_percent.pak portable_dist\ >nul
 copy /y portable\resources.pak portable_dist\ >nul
+if exist portable\supabase_config.json copy /y portable\supabase_config.json portable_dist\ >nul
 xcopy /y /s /i /q portable\locales portable_dist\locales >nul
 
 if exist vincenzo-portable.zip del /f /q vincenzo-portable.zip

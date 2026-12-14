@@ -98,10 +98,21 @@ inline bool DeriveUserKey(const std::string& userId, uint8_t keyOut[32]) {
   return ok;
 }
 
-inline bool EncryptCookies(const std::string& userId, const std::string& plain, std::string& outEnc) {
-  uint8_t key[32] = {};
-  if (!DeriveUserKey(userId, key)) return false;
+inline bool DeriveVaultKeyPBKDF2(const std::string& masterPass, const uint8_t* salt, size_t saltLen, uint8_t keyOut[32]) {
+  if (masterPass.empty() || !salt || saltLen == 0) return false;
+  BCRYPT_ALG_HANDLE hAlg = nullptr;
+  if (BCryptOpenAlgorithmProvider(&hAlg, BCRYPT_SHA256_ALGORITHM, nullptr, BCRYPT_ALG_HANDLE_HMAC_FLAG) != 0)
+    return false;
+  NTSTATUS st = BCryptDeriveKeyPBKDF2(
+      hAlg,
+      (PUCHAR)masterPass.data(), (ULONG)masterPass.size(),
+      (PUCHAR)salt, (ULONG)saltLen,
+      100000, keyOut, 32, 0);
+  BCryptCloseAlgorithmProvider(hAlg, 0);
+  return st == 0;
+}
 
+inline bool EncryptWithKey(const uint8_t key[32], const std::string& plain, std::string& outEnc) {
   uint8_t nonce[12] = {};
   if (BCryptGenRandom(nullptr, nonce, sizeof(nonce), BCRYPT_USE_SYSTEM_PREFERRED_RNG) != 0)
     return false;
@@ -114,7 +125,7 @@ inline bool EncryptCookies(const std::string& userId, const std::string& plain, 
   bool ok = false;
   if (BCryptSetProperty(hAlg, BCRYPT_CHAINING_MODE, (PUCHAR)BCRYPT_CHAIN_MODE_GCM,
                         sizeof(BCRYPT_CHAIN_MODE_GCM), 0) == 0 &&
-      BCryptGenerateSymmetricKey(hAlg, &hKey, nullptr, 0, key, sizeof(key), 0) == 0) {
+      BCryptGenerateSymmetricKey(hAlg, &hKey, nullptr, 0, (PUCHAR)key, 32, 0) == 0) {
     uint8_t tag[16] = {};
     BCRYPT_AUTHENTICATED_CIPHER_MODE_INFO authInfo;
     BCRYPT_INIT_AUTH_MODE_INFO(authInfo);
@@ -139,22 +150,14 @@ inline bool EncryptCookies(const std::string& userId, const std::string& plain, 
     BCryptDestroyKey(hKey);
   }
   BCryptCloseAlgorithmProvider(hAlg, 0);
-  SecureZeroMemory(key, sizeof(key));
   return ok;
 }
 
-inline bool DecryptCookies(const std::string& userId, const std::string& stored, std::string& outPlain) {
-  if (stored.rfind("enc:v1:", 0) != 0) {
-    // Legacy plaintext JSON fallback
-    outPlain = stored;
-    return true;
-  }
+inline bool DecryptWithKey(const uint8_t key[32], const std::string& stored, std::string& outPlain) {
+  if (stored.rfind("enc:v1:", 0) != 0) return false;
   std::vector<uint8_t> blob;
   if (!Base64Decode(stored.substr(7), blob) || blob.size() < 28)
     return false;
-
-  uint8_t key[32] = {};
-  if (!DeriveUserKey(userId, key)) return false;
 
   const uint8_t* nonce = blob.data();
   const uint8_t* tag = blob.data() + 12;
@@ -163,15 +166,13 @@ inline bool DecryptCookies(const std::string& userId, const std::string& stored,
 
   BCRYPT_ALG_HANDLE hAlg = nullptr;
   BCRYPT_KEY_HANDLE hKey = nullptr;
-  if (BCryptOpenAlgorithmProvider(&hAlg, BCRYPT_AES_ALGORITHM, nullptr, 0) != 0) {
-    SecureZeroMemory(key, sizeof(key));
+  if (BCryptOpenAlgorithmProvider(&hAlg, BCRYPT_AES_ALGORITHM, nullptr, 0) != 0)
     return false;
-  }
 
   bool ok = false;
   if (BCryptSetProperty(hAlg, BCRYPT_CHAINING_MODE, (PUCHAR)BCRYPT_CHAIN_MODE_GCM,
                         sizeof(BCRYPT_CHAIN_MODE_GCM), 0) == 0 &&
-      BCryptGenerateSymmetricKey(hAlg, &hKey, nullptr, 0, key, sizeof(key), 0) == 0) {
+      BCryptGenerateSymmetricKey(hAlg, &hKey, nullptr, 0, (PUCHAR)key, 32, 0) == 0) {
     BCRYPT_AUTHENTICATED_CIPHER_MODE_INFO authInfo;
     BCRYPT_INIT_AUTH_MODE_INFO(authInfo);
     authInfo.pbNonce = (PUCHAR)nonce;
@@ -191,6 +192,25 @@ inline bool DecryptCookies(const std::string& userId, const std::string& stored,
     BCryptDestroyKey(hKey);
   }
   BCryptCloseAlgorithmProvider(hAlg, 0);
+  return ok;
+}
+
+inline bool EncryptCookies(const std::string& userId, const std::string& plain, std::string& outEnc) {
+  uint8_t key[32] = {};
+  if (!DeriveUserKey(userId, key)) return false;
+  bool ok = EncryptWithKey(key, plain, outEnc);
+  SecureZeroMemory(key, sizeof(key));
+  return ok;
+}
+
+inline bool DecryptCookies(const std::string& userId, const std::string& stored, std::string& outPlain) {
+  if (stored.rfind("enc:v1:", 0) != 0) {
+    outPlain = stored;
+    return true;
+  }
+  uint8_t key[32] = {};
+  if (!DeriveUserKey(userId, key)) return false;
+  bool ok = DecryptWithKey(key, stored, outPlain);
   SecureZeroMemory(key, sizeof(key));
   return ok;
 }
@@ -985,6 +1005,158 @@ class Client {
       HttpResponse r = HttpRequest(cfg.supabaseUrl, "POST",
                                    "/rest/v1/user_cookies?on_conflict=user_id",
                                    payload, hdrs);
+      if (r.status == 401 && attempt == 0) {
+        std::string refErr;
+        if (RefreshSession(refErr)) continue;
+      }
+      if (r.status < 200 || r.status >= 300) {
+        outErr = ExtractError(r);
+        return false;
+      }
+      return true;
+    }
+    return false;
+  }
+
+  struct VaultEntry {
+    std::string id;
+    std::string siteOrigin;
+    std::string username;
+    std::string password;
+    std::string updatedAt;
+  };
+
+  bool SaveVaultEntry(const std::string& masterPass, const std::string& siteOrigin,
+                      const std::string& username, const std::string& password, std::string& outErr) {
+    if (masterPass.empty() || siteOrigin.empty() || username.empty() || password.empty()) {
+      outErr = "Master password, site, username, and password are required.";
+      return false;
+    }
+    uint8_t salt[16] = {};
+    if (BCryptGenRandom(nullptr, salt, sizeof(salt), BCRYPT_USE_SYSTEM_PREFERRED_RNG) != 0) {
+      outErr = "RNG failed.";
+      return false;
+    }
+    uint8_t key[32] = {};
+    if (!crypto::DeriveVaultKeyPBKDF2(masterPass, salt, sizeof(salt), key)) {
+      outErr = "Key derivation failed.";
+      return false;
+    }
+    std::string userEnc, passEnc;
+    bool encOk = crypto::EncryptWithKey(key, username, userEnc) &&
+                 crypto::EncryptWithKey(key, password, passEnc);
+    SecureZeroMemory(key, sizeof(key));
+    if (!encOk) {
+      outErr = "Vault encryption failed.";
+      return false;
+    }
+    std::string saltB64 = crypto::Base64Encode(salt, sizeof(salt));
+
+    for (int attempt = 0; attempt < 2; ++attempt) {
+      Config cfg = GetConfig();
+      Session sess = GetSession();
+      if (!cfg.IsValid() || !sess.IsSignedIn()) {
+        outErr = "Not signed in.";
+        return false;
+      }
+      std::string payload = "{\"user_id\":\"" + json::Escape(sess.userId) +
+                            "\",\"site_origin\":\"" + json::Escape(siteOrigin) +
+                            "\",\"username_enc\":\"" + json::Escape(userEnc) +
+                            "\",\"password_enc\":\"" + json::Escape(passEnc) +
+                            "\",\"iv\":\"gcm\",\"auth_tag\":\"gcm\",\"salt\":\"" + json::Escape(saltB64) + "\"}";
+      std::vector<std::string> hdrs = {
+        "apikey: " + cfg.supabaseAnonKey,
+        "Authorization: Bearer " + sess.accessToken,
+        "Content-Type: application/json",
+        "Prefer: resolution=merge-duplicates,return=minimal"
+      };
+      HttpResponse r = HttpRequest(cfg.supabaseUrl, "POST",
+                                   "/rest/v1/user_vault?on_conflict=user_id,site_origin,username_enc",
+                                   payload, hdrs);
+      if (r.status == 401 && attempt == 0) {
+        std::string refErr;
+        if (RefreshSession(refErr)) continue;
+      }
+      if (r.status < 200 || r.status >= 300) {
+        outErr = ExtractError(r);
+        return false;
+      }
+      return true;
+    }
+    return false;
+  }
+
+  bool LoadVaultEntries(const std::string& masterPass, std::vector<VaultEntry>& outEntries, std::string& outErr) {
+    outEntries.clear();
+    if (masterPass.empty()) {
+      outErr = "Master password required.";
+      return false;
+    }
+    for (int attempt = 0; attempt < 2; ++attempt) {
+      Config cfg = GetConfig();
+      Session sess = GetSession();
+      if (!cfg.IsValid() || !sess.IsSignedIn()) {
+        outErr = "Not signed in.";
+        return false;
+      }
+      std::string path = "/rest/v1/user_vault?user_id=eq." + sess.userId +
+                         "&select=id,site_origin,username_enc,password_enc,salt,updated_at&order=updated_at.desc";
+      std::vector<std::string> hdrs = {
+        "apikey: " + cfg.supabaseAnonKey,
+        "Authorization: Bearer " + sess.accessToken,
+        "Accept: application/json"
+      };
+      HttpResponse r = HttpRequest(cfg.supabaseUrl, "GET", path, "", hdrs);
+      if (r.status == 401 && attempt == 0) {
+        std::string refErr;
+        if (RefreshSession(refErr)) continue;
+      }
+      if (r.status < 200 || r.status >= 300) {
+        outErr = ExtractError(r);
+        return false;
+      }
+      json::Value arr;
+      if (!json::Parse(r.body, arr) || arr.type != json::Value::J_ARR) {
+        outErr = "Unexpected response from Supabase.";
+        return false;
+      }
+      for (const auto& row : arr.arrVal) {
+        std::vector<uint8_t> salt;
+        if (!crypto::Base64Decode(row.GetStr("salt"), salt) || salt.empty()) continue;
+        uint8_t key[32] = {};
+        if (!crypto::DeriveVaultKeyPBKDF2(masterPass, salt.data(), salt.size(), key)) continue;
+        VaultEntry ve;
+        ve.id = row.GetStr("id");
+        ve.siteOrigin = row.GetStr("site_origin");
+        ve.updatedAt = row.GetStr("updated_at");
+        bool ok = crypto::DecryptWithKey(key, row.GetStr("username_enc"), ve.username) &&
+                  crypto::DecryptWithKey(key, row.GetStr("password_enc"), ve.password);
+        SecureZeroMemory(key, sizeof(key));
+        if (ok) outEntries.push_back(std::move(ve));
+      }
+      return true;
+    }
+    return false;
+  }
+
+  bool DeleteVaultEntry(const std::string& entryId, std::string& outErr) {
+    if (entryId.empty()) {
+      outErr = "Missing entry ID.";
+      return false;
+    }
+    for (int attempt = 0; attempt < 2; ++attempt) {
+      Config cfg = GetConfig();
+      Session sess = GetSession();
+      if (!cfg.IsValid() || !sess.IsSignedIn()) {
+        outErr = "Not signed in.";
+        return false;
+      }
+      std::string path = "/rest/v1/user_vault?id=eq." + entryId + "&user_id=eq." + sess.userId;
+      std::vector<std::string> hdrs = {
+        "apikey: " + cfg.supabaseAnonKey,
+        "Authorization: Bearer " + sess.accessToken
+      };
+      HttpResponse r = HttpRequest(cfg.supabaseUrl, "DELETE", path, "", hdrs);
       if (r.status == 401 && attempt == 0) {
         std::string refErr;
         if (RefreshSession(refErr)) continue;

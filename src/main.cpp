@@ -70,6 +70,7 @@
 #include "include/cef_task.h"
 #include "supabase_client.h"
 #include "auth_ui.h"
+#include "vault_ui.h"
 
 #pragma comment(lib, "shlwapi.lib")
 #pragma comment(lib, "psapi.lib")
@@ -2239,6 +2240,7 @@ constexpr UINT kRouterKeyMsg = WM_APP + 28; // keyboard event delivery for typin
 constexpr UINT kChordShiftToggle = WM_APP + 29; // Ctrl+Alt+K
 constexpr UINT kChordSiteBase = WM_APP + 30; // Ctrl+1..5 over the overlay
 constexpr UINT kChordRestart  = WM_APP + 37; // Alt+R restart app
+constexpr UINT kChordVault    = WM_APP + 38; // Ctrl+Alt+P password vault
 
 struct RouterEvent { unsigned msg; int x, y, data; };
 struct RouterKeyEvent { unsigned msg; DWORD vkCode; DWORD scanCode; DWORD flags; };
@@ -2473,6 +2475,7 @@ static LRESULT CALLBACK KbProc(int code, WPARAM wParam, LPARAM lParam) {
     else if (alt && ks->vkCode == 'R') msg = kChordRestart;
     else if (ctrl && alt && ks->vkCode == 'T') msg = kChordTypingToggle;
     else if (ctrl && alt && ks->vkCode == 'K') msg = kChordShiftToggle;
+    else if (ctrl && alt && ks->vkCode == 'P') msg = kChordVault;
     else if (ctrl && !alt && ks->vkCode == 'V' && g_routing && IsVisible()) {
       POINT pt;
       if (GetCursorPos(&pt) && Inside((int)pt.x, (int)pt.y)) msg = kChordPaste;
@@ -4483,6 +4486,40 @@ static void CefPumpNow() {
   CefDoMessageLoopWork();
 }
 
+static void OpenVaultDialog() {
+  if (!g_sb.IsSignedIn()) {
+    MessageBoxW(g_hwnd, L"Please sign in with your Vincenzo account to use the cloud password vault.",
+                L"Vincenzo Vault", MB_ICONINFORMATION | MB_OK);
+    return;
+  }
+  std::string curUrl = g_url;
+  if (g_browser && g_browser->GetMainFrame()) {
+    std::string u = g_browser->GetMainFrame()->GetURL().ToString();
+    if (!u.empty()) curUrl = u;
+  }
+  std::string origin = curUrl;
+  size_t schemeEnd = origin.find("://");
+  if (schemeEnd != std::string::npos) {
+    size_t slash = origin.find('/', schemeEnd + 3);
+    if (slash != std::string::npos) origin = origin.substr(0, slash);
+  }
+  vaultui::ShowVaultDialog(GetModuleHandleW(nullptr), g_hwnd, &g_sb, origin,
+    [](const std::string& user, const std::string& pass) {
+      if (!g_browser || !g_browser->GetMainFrame()) return;
+      std::string js =
+        "(function(){var u=\"" + sb::json::Escape(user) + "\",p=\"" + sb::json::Escape(pass) + "\";"
+        "var pf=document.querySelector('input[type=\"password\"]');"
+        "var ins=Array.from(document.querySelectorAll('input:not([type=\"hidden\"]):not([type=\"password\"])'))"
+        ".filter(function(e){return e.offsetParent!==null&&/text|email|tel/i.test(e.type||'text');});"
+        "var uf=ins.length?ins[ins.length-1]:null;"
+        "function setV(el,v){if(!el)return;var d=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value');"
+        "if(d&&d.set)d.set.call(el,v);else el.value=v;el.dispatchEvent(new Event('input',{bubbles:true}));"
+        "el.dispatchEvent(new Event('change',{bubbles:true}));}"
+        "setV(uf,u);setV(pf,p);if(pf)pf.focus();})();";
+      g_browser->GetMainFrame()->ExecuteJavaScript(js, g_browser->GetMainFrame()->GetURL(), 0);
+    });
+}
+
 static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
   switch (msg) {
     case WM_NCHITTEST:
@@ -4549,6 +4586,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
 
     case router::kChordToggle: Log("[chord] toggle"); DoToggle(); return 0;
     case router::kChordShot:   Log("[chord] screenshot"); ScreenshotNow(); return 0;
+    case router::kChordVault:  Log("[chord] vault"); OpenVaultDialog(); return 0;
     case router::kChordQuit: {
       Log("[chord] quit — syncing cookies before exit");
       SignalCleanExit();

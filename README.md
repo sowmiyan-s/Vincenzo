@@ -58,8 +58,8 @@ A lightweight, high-performance native Windows desktop framework built with mode
 ├── sdk/                       # External SDK definitions
 │   └── cef/                   # CEF C++ API headers, libraries, and resources
 ├── thirdparty/                # Precompiled wrapper libraries (libcef_dll_wrapper.lib)
-├── build.bat                  # Primary compiler script (MSVC x64)
-├── build_wrapper.bat          # CMake/Ninja script to rebuild libcef_dll_wrapper
+├── build.bat                  # Unified build & packaging script
+├── installer.iss              # Inno Setup 6 installer script
 └── README.md
 ```
 
@@ -87,10 +87,13 @@ A lightweight, high-performance native Windows desktop framework built with mode
 
 The script configures MSVC environment variables, links against the static C++ runtime (`/MT`), compiles `quicksearch.exe`, `qshelper.exe`, and supporting modules, and outputs all binaries into `portable\`.
 
-### Rebuilding CEF C++ Wrapper (Optional)
-If modifying CEF wrapper implementations, compile via CMake and Ninja:
+### Rebuilding CEF C++ Wrapper & Packaging (Optional)
 ```cmd
-build_wrapper.bat
+build.bat panel                  :: Build Control Panel only (MSVC or LLVM-MinGW)
+build.bat wrapper                :: Rebuild libcef_dll_wrapper.lib (CMake + Ninja)
+build.bat zip                    :: Build & package vincenzo-portable.zip
+build.bat installer              :: Build & package Vincenzo-Setup.exe (Inno Setup 6)
+build.bat installer --skip-build :: Package existing portable\ into Vincenzo-Setup.exe
 ```
 
 ---

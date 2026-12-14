@@ -67,6 +67,7 @@ HICON g_hIcon        = nullptr;
 HBRUSH g_hBrDark     = nullptr;
 Tab g_activeTab      = Tab::Home;
 bool g_isRunning     = false;
+bool g_startupOn     = false;
 bool g_minimizeTray  = true;
 bool g_trayAdded     = false;
 int g_dpi            = 96;
@@ -388,6 +389,51 @@ void DrawOwnerButton(const DRAWITEMSTRUCT* dis) {
     bool pressed  = (dis->itemState & ODS_SELECTED) != 0;
     bool focused  = (dis->itemState & ODS_FOCUS) != 0;
 
+    if (id == IDC_CHK_STARTUP || id == IDC_CHK_TRAY) {
+        bool checked = (id == IDC_CHK_STARTUP) ? g_startupOn : g_minimizeTray;
+        HBRUSH hBg = CreateSolidBrush(RGB(18, 20, 23));
+        FillRect(hdc, &rc, hBg);
+        DeleteObject(hBg);
+
+        int box = S(16);
+        int bx = rc.left + S(2);
+        int by = (rc.top + rc.bottom - box) / 2;
+        HBRUSH hBox = CreateSolidBrush(checked ? RGB(180, 26, 38) : RGB(28, 32, 38));
+        HPEN hBoxPen = CreatePen(PS_SOLID, 1, checked ? RGB(215, 52, 66) : RGB(88, 94, 106));
+        HGDIOBJ oB = SelectObject(hdc, hBox);
+        HGDIOBJ oP = SelectObject(hdc, hBoxPen);
+        RoundRect(hdc, bx, by, bx + box, by + box, S(4), S(4));
+        SelectObject(hdc, oB);
+        SelectObject(hdc, oP);
+        DeleteObject(hBox);
+        DeleteObject(hBoxPen);
+
+        if (checked) {
+            HPEN hChk = CreatePen(PS_SOLID, S(2), RGB(255, 255, 255));
+            HGDIOBJ oCp = SelectObject(hdc, hChk);
+            MoveToEx(hdc, bx + S(4), by + S(8), nullptr);
+            LineTo(hdc, bx + S(7), by + S(11));
+            LineTo(hdc, bx + S(12), by + S(5));
+            SelectObject(hdc, oCp);
+            DeleteObject(hChk);
+        }
+
+        wchar_t label[128] = {};
+        GetWindowTextW(dis->hwndItem, label, ARRAYSIZE(label));
+        SetBkMode(hdc, TRANSPARENT);
+        SetTextColor(hdc, RGB(236, 232, 224));
+        HGDIOBJ oF = SelectObject(hdc, g_fUi);
+        RECT rcLbl{ bx + box + S(10), rc.top, rc.right, rc.bottom };
+        DrawTextW(hdc, label, -1, &rcLbl, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+        SelectObject(hdc, oF);
+        if (focused) {
+            RECT rcF = rc;
+            InflateRect(&rcF, -1, -1);
+            DrawFocusRect(hdc, &rcF);
+        }
+        return;
+    }
+
     bool isNav = (id == IDC_NAV_HOME || id == IDC_NAV_SHORTCUTS || id == IDC_NAV_ABOUT);
     bool isNavActive = (id == IDC_NAV_HOME && g_activeTab == Tab::Home) ||
                        (id == IDC_NAV_SHORTCUTS && g_activeTab == Tab::Shortcuts) ||
@@ -523,12 +569,12 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                                       cx + S(272), S(142), S(124), S(38), hwnd, (HMENU)(INT_PTR)IDC_BTN_RESTART, nullptr, nullptr);
 
         g_hChkStartup = CreateWindowW(L"BUTTON", L"Launch when Windows starts",
-                                      WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_AUTOCHECKBOX,
-                                      cx, S(214), S(320), S(24), hwnd, (HMENU)(INT_PTR)IDC_CHK_STARTUP, nullptr, nullptr);
+                                      WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
+                                      cx, S(214), S(320), S(26), hwnd, (HMENU)(INT_PTR)IDC_CHK_STARTUP, nullptr, nullptr);
 
         g_hChkTray = CreateWindowW(L"BUTTON", L"Minimize to system tray on close",
-                                   WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_AUTOCHECKBOX,
-                                   cx, S(248), S(320), S(24), hwnd, (HMENU)(INT_PTR)IDC_CHK_TRAY, nullptr, nullptr);
+                                   WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
+                                   cx, S(248), S(320), S(26), hwnd, (HMENU)(INT_PTR)IDC_CHK_TRAY, nullptr, nullptr);
 
         // Shortcuts controls
         g_hListKeys = CreateWindowExW(0, WC_LISTVIEWW, L"",
@@ -545,8 +591,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             SendMessageW(h, WM_SETFONT, (WPARAM)g_fUi, TRUE);
         }
 
-        SendMessageW(g_hChkStartup, BM_SETCHECK, IsStartupEnabled() ? BST_CHECKED : BST_UNCHECKED, 0);
-        SendMessageW(g_hChkTray, BM_SETCHECK, g_minimizeTray ? BST_CHECKED : BST_UNCHECKED, 0);
+        g_startupOn = IsStartupEnabled();
 
         PopulateShortcutsTable();
         SwitchTab(Tab::Home);
@@ -598,7 +643,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
 
             if (g_pBg && g_pBg->GetLastStatus() == Gdiplus::Ok) {
                 g.DrawImage(g_pBg, (Gdiplus::REAL)navW, 0.0f, (Gdiplus::REAL)(winW - navW), (Gdiplus::REAL)winH);
-                Gdiplus::SolidBrush veil(Gdiplus::Color(150, 8, 10, 12));
+                Gdiplus::SolidBrush veil(Gdiplus::Color(90, 8, 10, 12));
                 g.FillRectangle(&veil, navW, 0, winW - navW, winH);
             }
 
@@ -608,7 +653,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
 
             // Clean dark glass card on Home & About
             if (g_activeTab == Tab::Home || g_activeTab == Tab::About) {
-                Gdiplus::SolidBrush cardBr(Gdiplus::Color(228, 18, 20, 23));
+                Gdiplus::SolidBrush cardBr(Gdiplus::Color(178, 16, 18, 22));
                 Gdiplus::Pen cardPen(Gdiplus::Color(255, 42, 46, 54), 1.0f);
                 Gdiplus::RectF cardRc((Gdiplus::REAL)(navW + S(24)), (Gdiplus::REAL)S(24),
                                       (Gdiplus::REAL)(winW - navW - S(48)), (Gdiplus::REAL)(winH - S(48)));
@@ -720,10 +765,12 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         } else if (id == IDC_BTN_RESTART) {
             RestartOverlay();
         } else if (id == IDC_CHK_STARTUP) {
-            bool checked = (SendMessageW(g_hChkStartup, BM_GETCHECK, 0, 0) == BST_CHECKED);
-            SetStartupEnabled(checked);
+            g_startupOn = !g_startupOn;
+            SetStartupEnabled(g_startupOn);
+            InvalidateRect(g_hChkStartup, nullptr, FALSE);
         } else if (id == IDC_CHK_TRAY) {
-            g_minimizeTray = (SendMessageW(g_hChkTray, BM_GETCHECK, 0, 0) == BST_CHECKED);
+            g_minimizeTray = !g_minimizeTray;
+            InvalidateRect(g_hChkTray, nullptr, FALSE);
         } else if (id == IDC_BTN_WEBSITE) {
             ShellExecuteW(hwnd, L"open", L"https://vincenzo-tool.vercel.app", nullptr, nullptr, SW_SHOWNORMAL);
         } else if (id == IDM_TRAY_SHOW) {

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="theme-color" content="#c0c0c0">
+<meta name="theme-color" content="#b80c09">
 <link rel="icon" href="favicon.ico">
 <title>Vincenzo | A small overlay for AI tools</title>
 <meta name="description" content="Vincenzo is a portable Windows overlay for moving between seven AI tools without losing your place.">
@@ -11,22 +11,22 @@
   body {
     margin: 0;
     padding: 16px 8px 32px;
-    background-color: #c0c0c0;
-    color: #000000;
+    background-color: #e8e2d3;
+    color: #111111;
     font-family: "Times New Roman", Times, serif;
     font-size: 16px;
     line-height: 1.4;
   }
 
   a:link {
-    color: #0000ff;
+    color: #b80c09;
   }
   a:visited {
-    color: #551a8b;
+    color: #700806;
   }
   a:hover {
-    color: #000000;
-    background-color: #ffff00;
+    color: #111111;
+    background-color: #f5c542;
   }
   a:focus-visible {
     outline: 2px solid #000000;
@@ -43,18 +43,21 @@
   }
 
   .banner {
-    padding: 6px 8px;
-    background-color: #000080;
-    color: #ffffff;
+    padding: 7px 10px;
+    background-color: #111111;
+    color: #f5c542;
+    border-bottom: 3px solid #b80c09;
     font-family: "Courier New", Courier, monospace;
     font-size: 13px;
+    font-weight: bold;
+    letter-spacing: 0.06em;
     text-align: center;
   }
 
   .nav {
-    padding: 6px 12px;
-    background-color: #dfdfdf;
-    border-bottom: 2px solid #808080;
+    padding: 7px 12px;
+    background-color: #f5f1e6;
+    border-bottom: 2px solid #111111;
     font-family: "Courier New", Courier, monospace;
     font-size: 13px;
     text-align: center;
@@ -70,6 +73,7 @@
     padding: 22px 24px 20px;
     text-align: left;
     border-bottom: 2px solid #808080;
+    background-color: #ffffff;
   }
 
   .hero-table {
@@ -78,17 +82,17 @@
   }
 
   .hero-logo-cell {
-    width: 118px;
+    width: 124px;
     vertical-align: top;
     padding-right: 20px;
   }
 
   .logo-frame {
     display: inline-block;
-    padding: 6px;
-    background-color: #101214;
+    padding: 7px;
+    background-color: #f7f4eb;
     border: 3px solid;
-    border-color: #808080 #ffffff #ffffff #808080;
+    border-color: #f5c542 #111111 #111111 #f5c542;
   }
 
   .logo-frame img {
@@ -130,29 +134,41 @@
 
   .btn {
     display: inline-block;
-    margin: 4px;
+    margin: 4px 6px 4px 0;
     padding: 8px 14px;
-    background-color: #c0c0c0;
-    color: #000000;
+    background-color: #e8e2d3;
+    color: #111111;
     font-weight: bold;
     font-size: 15px;
     text-decoration: none;
     border: 3px solid;
-    border-color: #ffffff #808080 #808080 #ffffff;
+    border-color: #ffffff #706b5e #706b5e #ffffff;
     box-sizing: border-box;
   }
 
-  .btn:hover {
-    background-color: #ffffcc;
-    color: #000000;
+  .btn.primary {
+    background-color: #b80c09;
+    color: #ffffff;
+    border-color: #f0605e #5e0402 #5e0402 #f0605e;
+  }
+
+  .btn:hover,
+  .btn.primary:hover {
+    background-color: #f5c542;
+    color: #111111;
+    border-color: #fff0a8 #9a7410 #9a7410 #fff0a8;
   }
 
   .btn:active {
-    border-color: #808080 #ffffff #ffffff #808080;
+    border-color: #706b5e #ffffff #ffffff #706b5e;
   }
 
   .btn, .btn:visited {
-    color: #000000;
+    color: #111111;
+  }
+
+  .btn.primary, .btn.primary:visited {
+    color: #ffffff;
   }
 
   .section {
@@ -175,7 +191,7 @@
 
   hr {
     border: 0;
-    border-top: 2px solid #000000;
+    border-top: 2px solid #b80c09;
     margin: 0 0 14px;
   }
 
@@ -210,11 +226,12 @@
   .tools td {
     width: 50%;
     padding: 6px 8px;
-    border: 1px solid #c0c0c0;
-    background-color: #f0f0f0;
+    border: 1px solid #c9c1ad;
+    background-color: #f7f4eb;
   }
 
   .tools b {
+    color: #b80c09;
     margin-right: 6px;
   }
 
@@ -229,8 +246,8 @@
     width: 50%;
     vertical-align: top;
     padding: 12px;
-    background-color: #f0f0f0;
-    border: 2px solid #808080;
+    background-color: #f7f4eb;
+    border: 2px solid #111111;
   }
 
   .features h3 {
@@ -281,13 +298,14 @@
   }
 
   table.data thead th {
-    background-color: #c0c0c0;
+    background-color: #111111;
+    color: #f5c542;
     font-size: 14px;
   }
 
   table.data tbody th {
     width: 210px;
-    background-color: #e8e8e8;
+    background-color: #f5f1e6;
   }
 
   table.specs {
@@ -309,9 +327,13 @@
     margin: 0 auto;
     padding: 20px;
     text-align: center;
-    background-color: #f0f0f0;
-    border: 3px solid #808080;
+    background-color: #f7f4eb;
+    border: 3px solid #111111;
     box-sizing: border-box;
+  }
+
+  .download-box .buttons {
+    text-align: center;
   }
 
   .download-box p {
@@ -468,13 +490,13 @@
 
 </style>
 </head>
-<body bgcolor="#c0c0c0" text="#000000" link="#0000ff" vlink="#551a8b">
+<body bgcolor="#e8e2d3" text="#111111" link="#b80c09" vlink="#700806">
 
 <center>
 <div class="page">
 
 <div class="banner">
-  <font face="Courier New" color="#ffffff">&#9733; WELCOME TO THE VINCENZO PAGE &#9733;</font>
+  <font face="Courier New" color="#f5c542">&#9733; WELCOME TO VINCENZO &middot; PORTABLE AI OVERLAY &#9733;</font>
 </div>
 
 <div class="nav">
@@ -499,7 +521,7 @@
         <p class="tagline"><big><i>A small Windows overlay for AI tools</i></big></p>
         <p class="lede">Vincenzo sits above your other windows on Windows 10 and 11. It never steals focus, and it can type into the chat box you are already using.</p>
         <div class="buttons">
-          <a class="btn" href="https://github.com/sowmiyan-s/Vincenzo/releases/latest/download/Vincenzo-Setup.exe">Download Installer (.exe)</a>
+          <a class="btn primary" href="https://github.com/sowmiyan-s/Vincenzo/releases/latest/download/Vincenzo-Setup.exe">Download Installer (.exe)</a>
           <a class="btn" href="https://github.com/sowmiyan-s/Vincenzo/releases/latest/download/vincenzo-portable.zip">Download Portable (.zip)</a>
           <a class="btn" href="https://github.com/sowmiyan-s/Vincenzo">Source code</a>
         </div>
@@ -608,6 +630,11 @@
           <td>Anywhere</td>
         </tr>
         <tr>
+          <td><tt>Ctrl</tt> + <tt>Alt</tt> + <tt>P</tt></td>
+          <td>Open encrypted password vault</td>
+          <td>Anywhere</td>
+        </tr>
+        <tr>
           <td><tt>Ctrl</tt> + <tt>V</tt></td>
           <td>Paste into the active chat box</td>
           <td>When the pointer is over the overlay</td>
@@ -660,15 +687,15 @@
   <hr>
   <table class="milestones" cellspacing="0" cellpadding="0">
     <tr>
-      <td colspan="2" bgcolor="#c0c0c0" align="center">
-        <font face="Courier New" size="2" color="#000080"><b>PRODUCT TIMELINE</b></font><br>
-        <font face="Times New Roman" size="5"><b>WHAT SHIPPED</b></font><br>
-        <font face="Times New Roman" size="2">A brief overview of Vincenzo and what it does.</font>
+      <td colspan="2" bgcolor="#111111" align="center">
+        <font face="Courier New" size="2" color="#f5c542"><b>PRODUCT TIMELINE</b></font><br>
+        <font face="Times New Roman" size="5" color="#ffffff"><b>WHAT SHIPPED</b></font><br>
+        <font face="Times New Roman" size="2" color="#e8e2d3">A brief overview of Vincenzo and what it does.</font>
       </td>
     </tr>
     <tr>
-      <td class="milestone-index" width="90" bgcolor="#e0e0e0" align="center" valign="top">
-        <font face="Courier New" size="5"><b>01</b></font><br>
+      <td class="milestone-index" width="90" bgcolor="#f5f1e6" align="center" valign="top">
+        <font face="Courier New" size="5" color="#b80c09"><b>01</b></font><br>
         <font face="Courier New" size="1">CURRENT<br>RELEASE</font><br>
         <font face="Courier New" size="1">V2.0.0</font>
       </td>
@@ -679,8 +706,8 @@
       </td>
     </tr>
     <tr>
-      <td class="milestone-index" width="90" bgcolor="#e0e0e0" align="center" valign="top">
-        <font face="Courier New" size="5"><b>02</b></font><br>
+      <td class="milestone-index" width="90" bgcolor="#f5f1e6" align="center" valign="top">
+        <font face="Courier New" size="5" color="#b80c09"><b>02</b></font><br>
         <font face="Courier New" size="1">SEVEN<br>TOOLS</font><br>
         <font face="Courier New" size="1">G M C P D A S</font>
       </td>
@@ -691,8 +718,8 @@
       </td>
     </tr>
     <tr>
-      <td class="milestone-index" width="90" bgcolor="#e0e0e0" align="center" valign="top">
-        <font face="Courier New" size="5"><b>03</b></font><br>
+      <td class="milestone-index" width="90" bgcolor="#f5f1e6" align="center" valign="top">
+        <font face="Courier New" size="5" color="#b80c09"><b>03</b></font><br>
         <font face="Courier New" size="1">KEYBOARD<br>FIRST</font><br>
         <font face="Courier New" size="1">ALT / ` / S / T / K</font>
       </td>
@@ -711,7 +738,7 @@
   <div class="download-box">
     <p>Version 2.0.0 for Windows x64. Install with <code>Vincenzo-Setup.exe</code> or unzip the portable build and run <code>Vincenzo.exe</code> or <code>quicksearch.exe</code>.</p>
     <div class="buttons">
-      <a class="btn" href="https://github.com/sowmiyan-s/Vincenzo/releases/latest/download/Vincenzo-Setup.exe">Download Installer</a>
+      <a class="btn primary" href="https://github.com/sowmiyan-s/Vincenzo/releases/latest/download/Vincenzo-Setup.exe">Download Installer</a>
       <a class="btn" href="https://github.com/sowmiyan-s/Vincenzo/releases/latest/download/vincenzo-portable.zip">Download Portable ZIP</a>
       <a class="btn" href="https://github.com/sowmiyan-s/Vincenzo/releases">Release notes</a>
     </div>

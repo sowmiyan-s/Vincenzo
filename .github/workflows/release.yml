@@ -66,6 +66,9 @@ jobs:
 
           where csc >nul 2>nul && csc /nologo /target:library /optimize /out:portable\AffManaged.dll src\affmanaged.cs
 
+          cl /nologo /utf-8 /std:c++20 /O2 /MT /DNDEBUG /DUNICODE /D_UNICODE /DWIN32_LEAN_AND_MEAN /DNOMINMAX /EHsc src\control_panel.cpp /Fe:portable\Vincenzo.exe /Fo:portable\obj\ /link user32.lib gdi32.lib comctl32.lib shlwapi.lib /SUBSYSTEM:WINDOWS
+          if errorlevel 1 exit /b 1
+
           copy /y %CEF%\Release\libcef.dll portable\ >nul
           copy /y %CEF%\Release\chrome_elf.dll portable\ >nul
           copy /y %CEF%\Release\v8_context_snapshot.bin portable\ >nul
@@ -86,16 +89,38 @@ jobs:
           Compress-Archive -Path portable_dist\* -DestinationPath vincenzo-portable.zip -Force
           Remove-Item portable_dist -Recurse -Force
 
+      - name: Build Vincenzo-Setup.exe
+        shell: pwsh
+        run: |
+          $iscc = Get-Command iscc -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source
+          if (-not $iscc) {
+            $candidates = @(
+              "C:\Program Files (x86)\Inno Setup 6\ISCC.exe",
+              "C:\Program Files\Inno Setup 6\ISCC.exe"
+            )
+            $iscc = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+          }
+          if (-not $iscc) {
+            choco install innosetup -y --no-progress
+            $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          }
+          & $iscc installer.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
       - name: Upload workflow artifact
         uses: actions/upload-artifact@v4
         with:
-          name: vincenzo-portable
-          path: vincenzo-portable.zip
+          name: vincenzo-installer
+          path: |
+            Vincenzo-Setup.exe
+            vincenzo-portable.zip
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.event.inputs.tag || github.ref_name }}
           name: "Vincenzo ${{ github.event.inputs.tag || github.ref_name }}"
-          files: vincenzo-portable.zip
+          files: |
+            Vincenzo-Setup.exe
+            vincenzo-portable.zip
           token: ${{ secrets.GITHUB_TOKEN }}

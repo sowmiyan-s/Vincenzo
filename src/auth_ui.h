@@ -42,7 +42,8 @@ enum HitZone {
   HZ_SUBMIT   = 4,
   HZ_CONTINUE = 5,
   HZ_SWITCH   = 6,
-  HZ_SECRET   = 7
+  HZ_SECRET   = 7,
+  HZ_FORGOT   = 8
 };
 
 struct AuthDlgState {
@@ -123,6 +124,7 @@ static HitZone HitTestAuth(AuthDlgState* st, int x, int y) {
     if (x >= 212 && x <= 386 && y >= 76 && y <= 110) return HZ_TAB_UP;
     if (x >= 34 && x <= 386 && y >= 252 && y <= 294) return HZ_SUBMIT;
   }
+  if (!st->hasSavedSession && !st->isSignUp && x >= 270 && x <= 386 && y >= 234 && y <= 252) return HZ_FORGOT;
   return HZ_NONE;
 }
 
@@ -144,9 +146,11 @@ static void TriggerSubmit(AuthDlgState* st) {
     InvalidateRect(st->hwnd, nullptr, FALSE);
     return;
   }
-  if (email.empty() || pass.size() < 6) {
+  bool isLoginId = !st->isSignUp && email.size() >= 4 &&
+                   (_strnicmp(email.c_str(), "VIN-", 4) == 0);
+  if (email.empty() || (!isLoginId && pass.size() < 6)) {
     st->statusIsError = true;
-    st->statusMsg = email.empty() ? "Please enter your email." : "Password must be at least 6 characters.";
+    st->statusMsg = email.empty() ? "Please enter your email or Login ID." : "Password must be at least 6 characters.";
     InvalidateRect(st->hwnd, nullptr, FALSE);
     return;
   }
@@ -159,15 +163,47 @@ static void TriggerSubmit(AuthDlgState* st) {
   sb::Client* client = st->client;
   bool signUp = st->isSignUp;
   HWND hTarget = st->hwnd;
-  std::thread([client, email, pass, signUp, hTarget]() {
+  std::thread([client, email, pass, signUp, isLoginId, hTarget]() {
     AuthWorkerResult* wr = new AuthWorkerResult();
     wr->isSignUp = signUp;
     if (signUp) {
       wr->ok = client->SignUp(email, pass, wr->err, wr->needsConfirm);
     } else {
-      wr->ok = client->SignIn(email, pass, wr->err);
+      wr->ok = isLoginId ? client->SignInWithLoginId(email, wr->err)
+                         : client->SignIn(email, pass, wr->err);
     }
     PostMessageW(hTarget, WM_AUTH_DONE, 0, (LPARAM)wr);
+  }).detach();
+}
+
+static void TriggerForgotPassword(AuthDlgState* st) {
+  if (!st || st->busy) return;
+  std::string email = sb::WideToUtf8(GetWindowTextWStr(st->hEmail));
+  if (email.empty() || email.find('@') == std::string::npos) {
+    st->statusIsError = true;
+    st->statusMsg = "Enter your email above to reset password.";
+    InvalidateRect(st->hwnd, nullptr, FALSE);
+    return;
+  }
+  st->busy = true;
+  st->statusIsError = false;
+  st->statusMsg = "Sending reset link...";
+  InvalidateRect(st->hwnd, nullptr, FALSE);
+
+  sb::Client* client = st->client;
+  HWND hTarget = st->hwnd;
+  std::thread([client, email, hTarget]() {
+    std::string err;
+    bool ok = client->SendPasswordReset(email, err);
+    AuthWorkerResult* wr = new AuthWorkerResult();
+    wr->ok = ok;
+    wr->err = ok ? "" : err;
+    if (ok) {
+      // Reuse WM_AUTH_DONE? No, just update status via message or set directly? Let's use WM_AUTH_DONE with a flag?
+    }
+    delete wr;
+    // Simpler: post WM_USER+202 or just show MessageBoxW? Let's use PostMessageW with WM_APP+1
+    PostMessageW(hTarget, WM_APP + 1, ok ? 1 : 0, (LPARAM)new std::string(ok ? "Reset link sent to your email." : err));
   }).detach();
 }
 
@@ -202,7 +238,7 @@ static LRESULT CALLBACK EditPlaceholderProc(HWND hwnd, UINT msg, WPARAM wParam, 
       SetBkMode(hdc, TRANSPARENT);
       SetTextColor(hdc, RGB(0x64, 0x74, 0x8B));
       HFONT oldF = (HFONT)SelectObject(hdc, st->hFontNorm);
-      DrawTextW(hdc, isEmail ? L"Email" : L"Password", -1, &rc,
+      DrawTextW(hdc, isEmail ? L"Email or Login ID" : L"Password", -1, &rc,
                 DT_LEFT | DT_VCENTER | DT_SINGLELINE);
       SelectObject(hdc, oldF);
       ReleaseDC(hwnd, hdc);
@@ -361,6 +397,9 @@ static LRESULT CALLBACK AuthWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM l
             return 0;
           case HZ_SUBMIT:
             TriggerSubmit(st);
+            return 0;
+          case HZ_FORGOT:
+            TriggerForgotPassword(st);
             return 0;
           case HZ_CONTINUE:
             TriggerContinue(st);
@@ -526,6 +565,13 @@ static LRESULT CALLBACK AuthWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM l
                                            : Gdiplus::Color(150, 52, 30, 42),
                       st->focusedEdit == 2 ? 1.4f : 0.8f);
 
+        if (!st->isSignUp) {
+          RECT fRc = {270, 234, 386, 250};
+          SetTextColor(memDC, (st->hoverZone == HZ_FORGOT) ? RGB(230, 80, 80) : RGB(150, 150, 158));
+          SelectObject(memDC, st->hFontSmall);
+          DrawTextW(memDC, L"Forgot password?", -1, &fRc, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
+        }
+
         // ENTER / CREATE ACCOUNT button
         bool subHov = (st->hoverZone == HZ_SUBMIT);
         bool subPrs = (st->pressZone == HZ_SUBMIT);
@@ -588,6 +634,17 @@ static LRESULT CALLBACK AuthWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM l
         return 0;
       }
       break;
+    }
+
+    case WM_APP + 1: {
+      if (!st) break;
+      st->busy = false;
+      std::string* msgPtr = reinterpret_cast<std::string*>(lParam);
+      st->statusIsError = (wParam == 0);
+      st->statusMsg = msgPtr ? *msgPtr : "";
+      delete msgPtr;
+      InvalidateRect(hwnd, nullptr, FALSE);
+      return 0;
     }
 
     case WM_AUTH_DONE: {

@@ -1,0 +1,324 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Vincenzo — Admin Panel</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      font-family: "Segoe UI", Tahoma, Arial, sans-serif;
+      background: #f3f4f6;
+      color: #111827;
+      margin: 0;
+      padding: 24px;
+    }
+    .container { max-width: 1080px; margin: 0 auto; }
+    header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 20px;
+      padding-bottom: 12px;
+      border-bottom: 2px solid #d1d5db;
+    }
+    h1 { margin: 0; font-size: 22px; }
+    .card {
+      background: #ffffff;
+      border: 1px solid #d1d5db;
+      border-radius: 6px;
+      padding: 16px;
+      margin-bottom: 18px;
+    }
+    .card h2 { margin: 0 0 12px 0; font-size: 16px; }
+    .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: flex-end; }
+    .field { display: flex; flex-direction: column; gap: 4px; flex: 1; min-width: 200px; }
+    label { font-size: 12px; font-weight: 600; color: #374151; }
+    input {
+      padding: 8px 10px;
+      border: 1px solid #9ca3af;
+      border-radius: 4px;
+      font-size: 13px;
+    }
+    button {
+      padding: 8px 14px;
+      border: 1px solid #1f2937;
+      background: #111827;
+      color: #ffffff;
+      border-radius: 4px;
+      font-size: 13px;
+      cursor: pointer;
+    }
+    button.secondary { background: #ffffff; color: #111827; border-color: #9ca3af; }
+    button.danger { background: #b91c1c; border-color: #991b1b; }
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 10px; }
+    th, td { border: 1px solid #e5e7eb; padding: 8px 10px; text-align: left; }
+    th { background: #f9fafb; font-weight: 600; }
+    .actions { display: flex; gap: 6px; flex-wrap: nowrap; white-space: nowrap; }
+    td.nowrap { white-space: nowrap; }
+    .status { font-size: 13px; margin-top: 8px; color: #374151; }
+    .error { color: #b91c1c; }
+    .ok { color: #15803d; }
+    .badge {
+      display: inline-block;
+      padding: 2px 6px;
+      border-radius: 3px;
+      font-size: 11px;
+      font-weight: 600;
+    }
+    .badge-ok { background: #dcfce7; color: #166534; }
+    .badge-ban { background: #fee2e2; color: #991b1b; }
+  </style>
+</head>
+<body>
+<div class="container">
+  <header>
+    <h1>Vincenzo Admin Panel</h1>
+    <div>
+      <a href="index.html" style="font-size:13px; color:#111827;">← Back to Website</a>
+    </div>
+  </header>
+
+  <div class="card">
+    <h2>1. Admin Login (Vercel)</h2>
+    <div class="row">
+      <div class="field">
+        <label for="adminPass">Admin Password</label>
+        <input id="adminPass" type="password" placeholder="Enter ADMIN_PASSWORD">
+      </div>
+      <button id="btnConnect" onclick="connectAndLoad()">Login &amp; Load Users</button>
+      <button class="secondary" onclick="disconnect()">Logout</button>
+    </div>
+    <div id="connStatus" class="status">Not logged in.</div>
+  </div>
+
+  <div class="card">
+    <h2>2. Create User Account</h2>
+    <div class="row">
+      <div class="field">
+        <label for="newEmail">Email</label>
+        <input id="newEmail" type="email" placeholder="user@example.com">
+      </div>
+      <div class="field">
+        <label for="newPass">Password</label>
+        <input id="newPass" type="text" placeholder="Temporary or assigned password">
+      </div>
+      <button onclick="createUser()">Create Account</button>
+    </div>
+    <div id="createStatus" class="status"></div>
+  </div>
+
+  <div class="card">
+    <h2>3. User Accounts &amp; Support</h2>
+    <div class="row">
+      <div class="field">
+        <label for="searchBox">Filter by Email or ID</label>
+        <input id="searchBox" type="text" placeholder="Type to filter..." oninput="renderUsers()">
+      </div>
+      <button class="secondary" onclick="loadUsers()">Refresh</button>
+    </div>
+    <div id="listStatus" class="status"></div>
+    <table>
+      <thead>
+        <tr>
+          <th>Email</th>
+          <th>Login ID</th>
+          <th>Password</th>
+          <th>Status</th>
+          <th>Last Sign In</th>
+          <th>Actions</th>
+        </tr>
+      </thead>
+      <tbody id="usersBody">
+        <tr><td colspan="6">Connect above to load users.</td></tr>
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<script>
+let allUsers = [];
+
+function getPass() {
+  return document.getElementById('adminPass').value.trim();
+}
+
+async function api(payload) {
+  const pass = getPass();
+  if (!pass) throw new Error('Enter Admin Password first.');
+  const res = await fetch('/api/admin', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'x-admin-password': pass
+    },
+    body: JSON.stringify(payload)
+  });
+  const text = await res.text();
+  let data = {};
+  try { data = text ? JSON.parse(text) : {}; } catch { data = { raw: text }; }
+  if (!res.ok) throw new Error(data.error || data.msg || data.message || ('HTTP ' + res.status));
+  return data;
+}
+
+function setStatus(id, msg, isErr = false) {
+  const el = document.getElementById(id);
+  el.textContent = msg;
+  el.className = 'status ' + (isErr ? 'error' : 'ok');
+}
+
+async function connectAndLoad() {
+  sessionStorage.setItem('v_admin_pass', getPass());
+  await loadUsers();
+}
+
+function disconnect() {
+  sessionStorage.removeItem('v_admin_pass');
+  document.getElementById('adminPass').value = '';
+  allUsers = [];
+  renderUsers();
+  setStatus('connStatus', 'Logged out.');
+}
+
+async function loadUsers() {
+  try {
+    setStatus('connStatus', 'Loading...');
+    const data = await api({ action: 'list' });
+    allUsers = data.users || [];
+    setStatus('connStatus', 'Connected. Loaded ' + allUsers.length + ' user(s).');
+    renderUsers();
+  } catch (e) {
+    setStatus('connStatus', e.message, true);
+  }
+}
+
+function renderUsers() {
+  const q = document.getElementById('searchBox').value.trim().toLowerCase();
+  const tbody = document.getElementById('usersBody');
+  const filtered = allUsers.filter(u =>
+    (u.email || '').toLowerCase().includes(q) ||
+    (u.id || '').toLowerCase().includes(q) ||
+    ((u.app_metadata && u.app_metadata.login_id) || '').toLowerCase().includes(q)
+  );
+  if (!filtered.length) {
+    tbody.innerHTML = '<tr><td colspan="6">No users found.</td></tr>';
+    return;
+  }
+  tbody.innerHTML = filtered.map((u, idx) => {
+    const banned = u.banned_until && new Date(u.banned_until) > new Date();
+    const badge = banned
+      ? '<span class="badge badge-ban">Banned</span>'
+      : '<span class="badge badge-ok">Active</span>';
+    const lastSign = u.last_sign_in_at ? new Date(u.last_sign_in_at).toLocaleString() : 'Never';
+    const pw = (u.app_metadata && u.app_metadata.admin_assigned_password) || '';
+    const loginId = (u.app_metadata && u.app_metadata.login_id) || '';
+    const loginIdCell = loginId
+      ? `<span style="font-family:monospace;font-weight:600;">${esc(loginId)}</span>`
+      : '<span style="color:#6b7280;">None</span>';
+    const pwCell = pw
+      ? `<span id="pw_${idx}" data-pw="${esc(pw)}" style="font-family:monospace;">••••••</span> <button class="secondary" style="padding:2px 6px;font-size:11px;" onclick="togglePw(${idx})">Show</button>`
+      : '<span style="color:#6b7280;">Hashed</span>';
+    return `<tr>
+      <td>${esc(u.email || '')}</td>
+      <td class="nowrap">${loginIdCell}</td>
+      <td class="nowrap">${pwCell}</td>
+      <td class="nowrap">${badge}</td>
+      <td class="nowrap">${esc(lastSign)}</td>
+      <td class="actions">
+        <button class="secondary" onclick="genLoginId('${u.id}', '${esc(u.email || '')}')">New ID</button>
+        <button class="secondary" onclick="changePassword('${u.id}', '${esc(u.email || '')}')">Set Password</button>
+        <button class="secondary" onclick="sendResetEmail('${esc(u.email || '')}')">Reset Email</button>
+        <button class="secondary" onclick="toggleBan('${u.id}', ${banned})">${banned ? 'Unban' : 'Ban'}</button>
+        <button class="danger" onclick="deleteUser('${u.id}', '${esc(u.email || '')}')">Delete</button>
+      </td>
+    </tr>`;
+  }).join('');
+}
+
+function togglePw(idx) {
+  const el = document.getElementById('pw_' + idx);
+  if (!el) return;
+  const shown = el.textContent !== '••••••';
+  el.textContent = shown ? '••••••' : el.getAttribute('data-pw');
+}
+
+function esc(s) {
+  return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+
+async function createUser() {
+  const email = document.getElementById('newEmail').value.trim();
+  const password = document.getElementById('newPass').value;
+  if (!email || !password) return setStatus('createStatus', 'Email and password are required.', true);
+  try {
+    await api({ action: 'create', email, password });
+    setStatus('createStatus', 'Created account: ' + email);
+    document.getElementById('newEmail').value = '';
+    document.getElementById('newPass').value = '';
+    await loadUsers();
+  } catch (e) {
+    setStatus('createStatus', e.message, true);
+  }
+}
+
+async function genLoginId(id, email) {
+  try {
+    const res = await api({ action: 'gen_login_id', id });
+    const lid = res.user && res.user.app_metadata && res.user.app_metadata.login_id;
+    setStatus('listStatus', 'Generated Login ID for ' + email + ': ' + (lid || ''));
+    await loadUsers();
+  } catch (e) {
+    setStatus('listStatus', e.message, true);
+  }
+}
+
+async function changePassword(id, email) {
+  const pw = prompt('Enter new password for ' + email + ':');
+  if (!pw) return;
+  try {
+    await api({ action: 'set_password', id, password: pw });
+    setStatus('listStatus', 'Updated password for ' + email);
+    await loadUsers();
+  } catch (e) {
+    setStatus('listStatus', e.message, true);
+  }
+}
+
+async function sendResetEmail(email) {
+  try {
+    await api({ action: 'send_reset', email });
+    setStatus('listStatus', 'Password reset email sent to ' + email);
+  } catch (e) {
+    setStatus('listStatus', e.message, true);
+  }
+}
+
+async function toggleBan(id, isBanned) {
+  try {
+    await api({ action: 'ban', id, ban_duration: isBanned ? 'none' : '876000h' });
+    setStatus('listStatus', isBanned ? 'User unbanned.' : 'User banned.');
+    await loadUsers();
+  } catch (e) {
+    setStatus('listStatus', e.message, true);
+  }
+}
+
+async function deleteUser(id, email) {
+  if (!confirm('Permanently delete ' + email + '?')) return;
+  try {
+    await api({ action: 'delete', id });
+    setStatus('listStatus', 'Deleted ' + email);
+    await loadUsers();
+  } catch (e) {
+    setStatus('listStatus', e.message, true);
+  }
+}
+
+window.addEventListener('DOMContentLoaded', () => {
+  const p = sessionStorage.getItem('v_admin_pass');
+  if (p) document.getElementById('adminPass').value = p;
+});
+</script>
+</body>
+</html>

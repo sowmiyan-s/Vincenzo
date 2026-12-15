@@ -57,6 +57,11 @@ export default async function handler(req, res) {
       method = 'POST';
       body = { type: 'magiclink', email };
       break;
+    case 'send_reset':
+      path = '/auth/v1/recover';
+      method = 'POST';
+      body = { email };
+      break;
     case 'delete':
       path = `/auth/v1/admin/users/${encodeURIComponent(id)}`;
       method = 'DELETE';

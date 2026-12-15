@@ -760,6 +760,63 @@ class Client {
     return std::string(buf) + (r.body.empty() ? "" : (": " + r.body.substr(0, 180)));
   }
 
+  bool SignInWithLoginId(const std::string& loginId, std::string& outErr) {
+    std::string payload = "{\"login_id\":\"" + json::Escape(loginId) + "\"}";
+    std::vector<std::string> hdrs = { "Content-Type: application/json" };
+    HttpResponse r = HttpRequest("https://vincenzo-tool.vercel.app", "POST",
+                                 "/api/login-by-id", payload, hdrs);
+    if (r.status < 200 || r.status >= 300) {
+      outErr = ExtractError(r);
+      return false;
+    }
+
+    json::Value v;
+    if (!json::Parse(r.body, v)) {
+      outErr = "Invalid JSON response from login server.";
+      return false;
+    }
+
+    std::string access = v.GetStr("access_token");
+    std::string refresh = v.GetStr("refresh_token");
+    std::string uid;
+    std::string uemail;
+    if (const json::Value* u = v.Get("user")) {
+      uid = u->GetStr("id");
+      uemail = u->GetStr("email");
+    }
+    if (access.empty() || uid.empty()) {
+      outErr = "Missing access_token or user_id in response.";
+      return false;
+    }
+
+    {
+      std::lock_guard<std::mutex> lk(mu_);
+      sess_.accessToken  = access;
+      sess_.refreshToken = refresh;
+      sess_.userId       = uid;
+      sess_.email        = uemail;
+      SaveSession(dataDir_, sess_);
+    }
+    return true;
+  }
+
+  bool SendPasswordReset(const std::string& email, std::string& outErr) {
+    Config cfg = GetConfig();
+    if (!cfg.IsValid()) { outErr = "Supabase URL / Anon Key not configured."; return false; }
+
+    std::string payload = "{\"email\":\"" + json::Escape(email) + "\"}";
+    std::vector<std::string> hdrs = {
+      "apikey: " + cfg.supabaseAnonKey,
+      "Content-Type: application/json"
+    };
+    HttpResponse r = HttpRequest(cfg.supabaseUrl, "POST", "/auth/v1/recover", payload, hdrs);
+    if (r.status < 200 || r.status >= 300) {
+      outErr = ExtractError(r);
+      return false;
+    }
+    return true;
+  }
+
   bool SignUp(const std::string& email, const std::string& password,
               std::string& outErr, bool& outNeedsEmailConfirm) {
     outNeedsEmailConfirm = false;

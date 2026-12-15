@@ -1,3 +1,10 @@
+import crypto from 'crypto';
+
+function genLoginId() {
+  const part = () => crypto.randomBytes(2).toString('hex').toUpperCase();
+  return `VIN-${part()}-${part()}`;
+}
+
 export default async function handler(req, res) {
   const adminPass = process.env.ADMIN_PASSWORD;
   const sbUrl = (process.env.SUPABASE_URL || '').replace(/\/+$/, '');
@@ -21,16 +28,25 @@ export default async function handler(req, res) {
       path = '/auth/v1/admin/users?page=1&per_page=200';
       method = 'GET';
       break;
-    case 'create':
+    case 'create': {
+      const login_id = genLoginId();
       path = '/auth/v1/admin/users';
       method = 'POST';
-      body = { email, password, email_confirm: true, app_metadata: { admin_assigned_password: password } };
+      body = { email, password, email_confirm: true, app_metadata: { admin_assigned_password: password, login_id } };
       break;
+    }
     case 'set_password':
       path = `/auth/v1/admin/users/${encodeURIComponent(id)}`;
       method = 'PUT';
       body = { password, app_metadata: { admin_assigned_password: password } };
       break;
+    case 'gen_login_id': {
+      const login_id = genLoginId();
+      path = `/auth/v1/admin/users/${encodeURIComponent(id)}`;
+      method = 'PUT';
+      body = { app_metadata: { login_id } };
+      break;
+    }
     case 'ban':
       path = `/auth/v1/admin/users/${encodeURIComponent(id)}`;
       method = 'PUT';
@@ -62,6 +78,24 @@ export default async function handler(req, res) {
     const text = await r.text();
     let data = {};
     try { data = text ? JSON.parse(text) : {}; } catch { data = { raw: text }; }
+
+    if (r.ok && action === 'create' && process.env.RESEND_API_KEY) {
+      const from = process.env.RESEND_FROM || 'Vincenzo <onboarding@resend.dev>';
+      await fetch('https://api.resend.com/emails', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${process.env.RESEND_API_KEY}`,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+          from,
+          to: [email],
+          subject: 'Your Vincenzo Account & Login ID',
+          text: `Your Vincenzo account has been created.\n\nLogin ID: ${body.app_metadata.login_id}\nEmail: ${email}\nPassword: ${password}\n\nYou can sign in using your Login ID (no password needed) or your email & password.`
+        })
+      }).catch(() => {});
+    }
+
     return res.status(r.status).json(data);
   } catch (err) {
     return res.status(500).json({ error: err.message });

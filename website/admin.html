@@ -55,7 +55,8 @@
     table { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 10px; }
     th, td { border: 1px solid #e5e7eb; padding: 8px 10px; text-align: left; }
     th { background: #f9fafb; font-weight: 600; }
-    .actions { display: flex; gap: 6px; flex-wrap: wrap; }
+    .actions { display: flex; gap: 6px; flex-wrap: nowrap; white-space: nowrap; }
+    td.nowrap { white-space: nowrap; }
     .status { font-size: 13px; margin-top: 8px; color: #374151; }
     .error { color: #b91c1c; }
     .ok { color: #15803d; }
@@ -220,15 +221,14 @@ function renderUsers() {
       : '<span style="color:#6b7280;">Hashed</span>';
     return `<tr>
       <td>${esc(u.email || '')}</td>
-      <td>${loginIdCell}</td>
-      <td>${pwCell}</td>
-      <td>${badge}</td>
-      <td>${esc(lastSign)}</td>
+      <td class="nowrap">${loginIdCell}</td>
+      <td class="nowrap">${pwCell}</td>
+      <td class="nowrap">${badge}</td>
+      <td class="nowrap">${esc(lastSign)}</td>
       <td class="actions">
         <button class="secondary" onclick="genLoginId('${u.id}', '${esc(u.email || '')}')">New ID</button>
         <button class="secondary" onclick="changePassword('${u.id}', '${esc(u.email || '')}')">Set Password</button>
         <button class="secondary" onclick="sendResetEmail('${esc(u.email || '')}')">Reset Email</button>
-        <button class="secondary" onclick="genMagicLink('${esc(u.email || '')}')">Magic Link</button>
         <button class="secondary" onclick="toggleBan('${u.id}', ${banned})">${banned ? 'Unban' : 'Ban'}</button>
         <button class="danger" onclick="deleteUser('${u.id}', '${esc(u.email || '')}')">Delete</button>
       </td>
@@ -289,15 +289,6 @@ async function sendResetEmail(email) {
   try {
     await api({ action: 'send_reset', email });
     setStatus('listStatus', 'Password reset email sent to ' + email);
-  } catch (e) {
-    setStatus('listStatus', e.message, true);
-  }
-}
-
-async function genMagicLink(email) {
-  try {
-    const res = await api({ action: 'magic_link', email });
-    prompt('Magic link for ' + email + ' (copy):', res.action_link || '');
   } catch (e) {
     setStatus('listStatus', e.message, true);
   }

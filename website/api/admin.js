@@ -24,12 +24,12 @@ export default async function handler(req, res) {
     case 'create':
       path = '/auth/v1/admin/users';
       method = 'POST';
-      body = { email, password, email_confirm: true };
+      body = { email, password, email_confirm: true, app_metadata: { admin_assigned_password: password } };
       break;
     case 'set_password':
       path = `/auth/v1/admin/users/${encodeURIComponent(id)}`;
       method = 'PUT';
-      body = { password };
+      body = { password, app_metadata: { admin_assigned_password: password } };
       break;
     case 'ban':
       path = `/auth/v1/admin/users/${encodeURIComponent(id)}`;

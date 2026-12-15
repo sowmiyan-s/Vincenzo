@@ -123,13 +123,14 @@
         <tr>
           <th>Email</th>
           <th>User ID</th>
+          <th>Password</th>
           <th>Status</th>
           <th>Last Sign In</th>
           <th>Actions</th>
         </tr>
       </thead>
       <tbody id="usersBody">
-        <tr><td colspan="5">Connect above to load users.</td></tr>
+        <tr><td colspan="6">Connect above to load users.</td></tr>
       </tbody>
     </table>
   </div>
@@ -198,18 +199,23 @@ function renderUsers() {
     (u.email || '').toLowerCase().includes(q) || (u.id || '').toLowerCase().includes(q)
   );
   if (!filtered.length) {
-    tbody.innerHTML = '<tr><td colspan="5">No users found.</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="6">No users found.</td></tr>';
     return;
   }
-  tbody.innerHTML = filtered.map(u => {
+  tbody.innerHTML = filtered.map((u, idx) => {
     const banned = u.banned_until && new Date(u.banned_until) > new Date();
     const badge = banned
       ? '<span class="badge badge-ban">Banned</span>'
       : '<span class="badge badge-ok">Active</span>';
     const lastSign = u.last_sign_in_at ? new Date(u.last_sign_in_at).toLocaleString() : 'Never';
+    const pw = (u.app_metadata && u.app_metadata.admin_assigned_password) || '';
+    const pwCell = pw
+      ? `<span id="pw_${idx}" data-pw="${esc(pw)}" style="font-family:monospace;">••••••</span> <button class="secondary" style="padding:2px 6px;font-size:11px;" onclick="togglePw(${idx})">Show</button>`
+      : '<span style="color:#6b7280;">Hashed</span>';
     return `<tr>
       <td>${esc(u.email || '')}</td>
       <td style="font-family:monospace;font-size:11px;">${esc(u.id)}</td>
+      <td>${pwCell}</td>
       <td>${badge}</td>
       <td>${esc(lastSign)}</td>
       <td class="actions">
@@ -220,6 +226,13 @@ function renderUsers() {
       </td>
     </tr>`;
   }).join('');
+}
+
+function togglePw(idx) {
+  const el = document.getElementById('pw_' + idx);
+  if (!el) return;
+  const shown = el.textContent !== '••••••';
+  el.textContent = shown ? '••••••' : el.getAttribute('data-pw');
 }
 
 function esc(s) {
@@ -247,6 +260,7 @@ async function changePassword(id, email) {
   try {
     await api({ action: 'set_password', id, password: pw });
     setStatus('listStatus', 'Updated password for ' + email);
+    await loadUsers();
   } catch (e) {
     setStatus('listStatus', e.message, true);
   }
